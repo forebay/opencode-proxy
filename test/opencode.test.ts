@@ -26,7 +26,7 @@ interface Scratch {
 
 /** The real home by its real path, read before any home of the test moves `HOME` and `USERPROFILE`. */
 const REAL_HOME = realpathSync(homedir());
-const realBefore = realOpencodeFiles(REAL_HOME);
+let realBefore: Map<string, string>;
 let root: ScratchHome | undefined;
 let binary: string;
 let hostBundle: string;
@@ -113,11 +113,11 @@ function changedFiles(before: Map<string, string>, after: Map<string, string>): 
  * home's OpenCode, Bun and npm folders, no JavaScript listen was made after the entry loaded, and the bundle loaded the
  * pinned koffi.
  */
-function expectIsolated(within: Scratch): void {
+async function expectIsolated(within: Scratch): Promise<void> {
   expect(processRecords(within.home)).toEqual([]);
   expect(filesNamed(within.opencode, "auth.json")).toEqual([]);
   for (const name of ["opencode.json", "opencode.jsonc", "config.json"]) expect(filesNamed(within.opencode, name)).toEqual([]);
-  expect(changedFiles(realBefore, realOpencodeFiles(REAL_HOME))).toEqual([]);
+  expect(changedFiles(realBefore, await realOpencodeFiles(REAL_HOME))).toEqual([]);
   expect(existsSync(within.listens) ? readFileSync(within.listens, "utf8") : "").toBe("");
   expect(JSON.parse(readFileSync(within.koffi, "utf8"))).toEqual({ path: join(root!.base, "weivel", "node_modules", "koffi"), version: pinnedKoffi() });
 }
@@ -133,6 +133,7 @@ function expectListed(listed: Ran): void {
 }
 
 beforeAll(async () => {
+  realBefore = await realOpencodeFiles(REAL_HOME);
   root = scratchHome({ prefix: "ocp-opencode-", libraries: {}, environment: () => ({}), files: () => [] });
   binary = installedOpencode(join(root.base, "opencode"), opencodeVersion());
   hostBundle = await bundledHost(join(root.base, "weivel"));
@@ -154,7 +155,7 @@ describe(`opencode-proxy inside OpenCode ${opencodeVersion().version}, whose own
     const first = await opencode(within, ["run", "-m", `${PROVIDER_ID}/${MODEL}`, "say hi"]);
     const second = await opencode(within, ["run", "-m", `${PROVIDER_ID}/${MODEL}`, "say hi"]);
 
-    expectIsolated(within);
+    await expectIsolated(within);
     expectListed(listed);
     expectServed(first);
     expectServed(second);
@@ -167,7 +168,7 @@ describe(`opencode-proxy inside OpenCode ${opencodeVersion().version}, whose own
     const asked = ["run", "-m", `${PROVIDER_ID}/${MODEL}`, "say hi"];
     const both = await Promise.all([opencodeWithSessionStore(within, "data-first", asked), opencodeWithSessionStore(within, "data-second", asked)]);
 
-    expectIsolated(within);
+    await expectIsolated(within);
     expectListed(warmed);
     both.forEach(expectServed);
   }, RUN_BOUND);
