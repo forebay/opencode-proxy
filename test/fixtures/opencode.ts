@@ -1,5 +1,6 @@
 import { execSync, spawn } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, type Dirent } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { bundleProgram } from "@weivel/typescript/bundle";
@@ -173,28 +174,34 @@ const REAL_OPENCODE_FOLDERS = [
  */
 const LAUNCHER_LOGS = [".npm/_logs", "AppData/Local/npm-cache/_logs"];
 
-/** Every file under the OpenCode, Bun and npm folders of `home` with its size and modification time. */
-export function realOpencodeFiles(home: string): Map<string, string> {
+/**
+ * Every file under the OpenCode, Bun and npm folders of `home` with its size and modification time.
+ *
+ * @implNote The walk is asynchronous: a real home's npm cache and OpenCode folder hold well over a hundred thousand
+ * files, and a synchronous walk blocks the test worker long enough for vitest's own calls to it to time out.
+ */
+export async function realOpencodeFiles(home: string): Promise<Map<string, string>> {
   const files = new Map<string, string>();
   const skipped = new Set(LAUNCHER_LOGS.map((folder) => join(home, folder)));
-  const walked = (path: string): void => {
+  const walked = async (path: string): Promise<void> => {
     if (skipped.has(path)) return;
-    let entries: string[];
+    let entries: Dirent[];
     try {
-      entries = readdirSync(path);
+      entries = await readdir(path, { withFileTypes: true });
     } catch {
       return;
     }
     files.set(path, "folder");
-    for (const name of entries) {
-      const child = join(path, name);
-      const stat = statSync(child, { throwIfNoEntry: false });
-      if (stat === undefined) continue;
-      if (stat.isDirectory()) walked(child);
-      else files.set(child, `${stat.size}:${stat.mtimeMs}`);
-    }
+    await Promise.all(
+      entries.map(async (entry) => {
+        const child = join(path, entry.name);
+        if (entry.isDirectory()) return walked(child);
+        const found = await stat(child).catch(() => undefined);
+        if (found !== undefined) files.set(child, `${found.size}:${found.mtimeMs}`);
+      }),
+    );
   };
-  for (const folder of REAL_OPENCODE_FOLDERS) walked(join(home, folder));
+  await Promise.all(REAL_OPENCODE_FOLDERS.map((folder) => walked(join(home, folder))));
   return files;
 }
 
