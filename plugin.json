@@ -3,6 +3,7 @@
   "importName": "opencode-proxy",
   "id": "opencode-proxy",
   "version": "3.0.0",
+  "language": "typescript",
   "entry": "dist/plugin.js",
   "bundle": {
     "entry": "src/plugin.ts"

@@ -68,6 +68,7 @@ export async function bundledHost(directory: string): Promise<string> {
 export interface Entry {
   readonly bundle: string;
   readonly runtime: string;
+  readonly language: string;
   readonly hostId: string;
   readonly plugin: string;
   readonly service: string;
@@ -117,7 +118,7 @@ writeFileSync(${text(entry.koffi)}, JSON.stringify({ path: dirname(requireBeside
 
 let started;
 export const WeivelHost = async (input) => {
-  started ??= startHost({ hostLibraryPath: ${text(entry.runtime)}, arguments: [${text(entry.hostId)}, "in-process"] });
+  started ??= startHost({ hostLibraryPath: ${text(entry.runtime)}, arguments: [${text(entry.language)}, ${text(entry.hostId)}, "in-process"] });
   const host = await started;
   const plugin = host.service(${text(entry.plugin)}, ${text(entry.service)});
   if (plugin === undefined) throw new Error(${text(`${entry.plugin} registered no ${entry.service}`)});
