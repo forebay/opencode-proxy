@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { startHost, type RunningHost } from "@weivel/typescript/program";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { bundled, homeWith, HOST_ID, processRecords, REPOSITORY, type Home, type Install } from "./fixtures/home.js";
+import { bundled, homeWith, HOST_ID, LANGUAGE, processRecords, REPOSITORY, type Home, type Install } from "./fixtures/home.js";
 import { fakeUpstream, type Upstream } from "./fixtures/upstream.js";
 
 const MODEL = "claude-sonnet-4-5";
@@ -67,6 +67,7 @@ function providerInstall(id: string, mode: string, settings: Record<string, unkn
     importName: id,
     id,
     version: "1.0.0",
+    language: LANGUAGE,
     entry: "index.js",
     capabilities: { provides: ["forebay.provider"] },
     services: { consumes: ["weivel.config"], provides: [`${id}:probe`] },
@@ -78,7 +79,7 @@ function providerInstall(id: string, mode: string, settings: Record<string, unkn
 async function started(installs: readonly Install[]): Promise<Running> {
   const home = await homeWith(installs);
   const quiet = (): void => undefined;
-  const host = await startHost({ hostLibraryPath: home.runtime, arguments: [HOST_ID, "in-process"], log: { debug: quiet, info: quiet, warn: quiet, error: quiet } });
+  const host = await startHost({ hostLibraryPath: home.runtime, arguments: [LANGUAGE, HOST_ID, "in-process"], log: { debug: quiet, info: quiet, warn: quiet, error: quiet } });
   const run = { home, host };
   running.push(run);
   return run;

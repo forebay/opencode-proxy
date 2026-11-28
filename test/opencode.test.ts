@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { bundled, homeWith, HOST_ID, processRecords, REPOSITORY, type Home, type Install } from "./fixtures/home.js";
+import { bundled, homeWith, HOST_ID, LANGUAGE, processRecords, REPOSITORY, type Home, type Install } from "./fixtures/home.js";
 import { bundledHost, entrySource, installedOpencode, isolatedEnvironment, opencodeVersion, pinnedKoffi, ranOpencode, realOpencodeFiles, withVariables, type Ran } from "./fixtures/opencode.js";
 
 const MODEL = "claude-sonnet-4-5";
@@ -45,6 +45,7 @@ function providerInstall(id: string): Install {
     importName: id,
     id,
     version: "1.0.0",
+    language: LANGUAGE,
     entry: "index.js",
     capabilities: { provides: ["forebay.provider"] },
     services: { consumes: ["weivel.config"], provides: [`${id}:probe`] },
@@ -76,7 +77,7 @@ async function scratch(): Promise<Scratch> {
   for (const directory of [project, join(configDirectory, "plugins"), TEMP!, APPDATA!, LOCALAPPDATA!]) mkdirSync(directory, { recursive: true });
   const listens = join(opencode, "listens.log");
   const koffi = join(opencode, "koffi.json");
-  writeFileSync(join(configDirectory, "plugins", "weivel-host.ts"), entrySource({ bundle: hostBundle, runtime: home.runtime, hostId: HOST_ID, plugin: "opencode-proxy", service: SERVICE, listens, koffi }));
+  writeFileSync(join(configDirectory, "plugins", "weivel-host.ts"), entrySource({ bundle: hostBundle, runtime: home.runtime, language: LANGUAGE, hostId: HOST_ID, plugin: "opencode-proxy", service: SERVICE, listens, koffi }));
   const env = withVariables(withoutCredentials(process.env), home.environment);
   const created = { home, opencode, project, listens, koffi, env };
   scratches.push(created);
