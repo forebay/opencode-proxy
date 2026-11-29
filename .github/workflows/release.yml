@@ -18,20 +18,7 @@ permissions:
   id-token: write
 
 jobs:
-  merge:
-    if: ${{ !startsWith(inputs.tag || github.ref_name, 'gh-v') }}
-    uses: intisy/workflows/.github/workflows/merge.yml@main
-    with:
-      source: development
-      target: main
-      sync_back: true
-      generated_paths: 'README.md'
-
-  # Both downstream jobs carry their own condition: GitHub skips a job whose ANCESTOR was skipped,
-  # so without one the skipped merge on a gh-v tag would silently skip the publish too.
   test:
-    needs: merge
-    if: ${{ always() && needs.merge.result != 'failure' && needs.merge.result != 'cancelled' }}
     uses: intisy/workflows/.github/workflows/test.yml@main
     with:
       ref: ${{ inputs.tag }}
@@ -45,16 +32,26 @@ jobs:
       node_build: npm run build --prefix siblings/typescript && npm run build
       node_test: npm test
 
+  promote:
+    needs: test
+    if: ${{ !startsWith(inputs.tag || github.ref_name, 'gh-v') }}
+    uses: intisy/workflows/.github/workflows/promote.yml@main
+    with:
+      commit: ${{ inputs.tag }}
+    permissions:
+      contents: write
+
   readme:
-    needs: merge
-    if: ${{ always() && needs.merge.result == 'success' }}
+    needs: promote
     uses: intisy/workflows/.github/workflows/readme.yml@main
     with:
       repository: ${{ github.repository }}
 
+  # GitHub skips a job whose ANCESTOR was skipped, so without its own condition the skipped promotion on a gh-v tag
+  # would silently skip the publish too.
   publish:
-    needs: [test, readme]
-    if: ${{ always() && needs.test.result == 'success' }}
+    needs: [test, promote, readme]
+    if: ${{ always() && needs.test.result == 'success' && needs.promote.result != 'failure' && needs.promote.result != 'cancelled' }}
     uses: intisy/workflows/.github/workflows/publish.yml@main
     with:
       tag: ${{ inputs.tag }}
