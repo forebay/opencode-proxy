@@ -8,9 +8,25 @@ on:
       - '!gh-v*'
 permissions:
   contents: write
+  id-token: write
 jobs:
-  promote:
-    uses: intisy/workflows/.github/workflows/merge.yml@main
+  test:
+    uses: intisy/workflows/.github/workflows/test.yml@main
     with:
-      source: ${{ github.sha }}
-      target: development
+      toolchains: node cmake
+      runners: '["ubuntu-latest","windows-latest","macos-latest"]'
+      cmake_version: '4.4.4'
+      cmake_configure: ''
+      cmake_build: ''
+      cmake_test: ''
+      node_install: npm ci --prefix siblings/typescript && npm ci
+      node_build: npm run build --prefix siblings/typescript && npm run build
+      node_test: npm test
+
+  promote:
+    needs: test
+    uses: intisy/workflows/.github/workflows/promote.yml@main
+    with:
+      into: development
+    permissions:
+      contents: write
