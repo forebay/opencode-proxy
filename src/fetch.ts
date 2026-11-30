@@ -1,4 +1,5 @@
 import type { Catalog } from "./catalog.js";
+import { messageOf } from "./error-message.js";
 import { BodyTooLarge, bodyOf, Outlet, pairsOf } from "./outlet.js";
 import { passThrough, type Undecoded } from "./pass-through.js";
 import type { Anthropic, Body, Enums, LimitsAnswer, LogLine, Routing } from "./services.js";
@@ -13,10 +14,6 @@ export interface Proxy {
   readonly limits: LimitsAnswer;
   readonly catalog: Catalog;
   readonly writeLog: (lines: readonly LogLine[]) => void;
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function written(outlet: Outlet, body: Body): void {

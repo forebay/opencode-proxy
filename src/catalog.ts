@@ -1,3 +1,4 @@
+import { messageOf } from "./error-message.js";
 import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogTimer, Handle, LogLine, Provider, Routing, RoutingEnums, RoutingProfile, Slot } from "./services.js";
 
 /** What routing reads of the providers as the catalog stands. */
@@ -21,10 +22,10 @@ export interface CatalogOptions {
 
 type EventFacts = Omit<CatalogEventArgument, "catalog" | "now">;
 
-function messageOf(error: unknown): string {
+function detailOrMessageOf(error: unknown): string {
   const { detail } = error as { detail?: unknown };
   if (typeof detail === "string") return detail;
-  return error instanceof Error ? error.message : String(error);
+  return messageOf(error);
 }
 
 function isOutOfMemory(error: unknown, enums: RoutingEnums): boolean {
@@ -192,7 +193,7 @@ export class Catalog {
       const { provider } = await this.#byName.get(implementation)!.models({});
       facts = { kind: this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_ANSWERED, round, implementation, models: provider };
     } catch (error) {
-      facts = { kind: this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_ANSWERED, round, implementation, failed: 1, message: messageOf(error) };
+      facts = { kind: this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_ANSWERED, round, implementation, failed: 1, message: detailOrMessageOf(error) };
     }
     if (this.#released) return;
     let answer: CatalogEventAnswer;
@@ -207,7 +208,7 @@ export class Catalog {
 
   #warn(error: unknown): void {
     try {
-      this.#options.writeLog([{ level: this.#options.enums.forebay_log_level.FOREBAY_LOG_WARN, message: messageOf(error) }]);
+      this.#options.writeLog([{ level: this.#options.enums.forebay_log_level.FOREBAY_LOG_WARN, message: detailOrMessageOf(error) }]);
     } catch {
       // A warning that cannot be written must not turn a handled refusal into an unhandled rejection.
     }
