@@ -50,7 +50,9 @@ config file is edited and `auth.json` is never written.
 `plugin.json`'s `config.defaults` hold `upstream`, the placeholder authorization OpenCode's model client is given as
 its key, OpenCode's provider id, name and base URL, and the routing profile under `routing`: no tier pattern, so every
 provider's models are listed directly, the default limits and the login command the no-model reply names. A stored
-model map goes under `routing.modelMap`, each slot a list of `{provider, model}`.
+model map goes under `routing.modelMap`, each slot a list of `{provider, model}`. `settings` declares each of those
+defaults by its dotted key, with its type, its layer (portable) and its label, which is what spisor-interface lists as
+the proxy's settings.
 
 ## Testing
 
