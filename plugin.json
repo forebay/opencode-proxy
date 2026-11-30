@@ -47,6 +47,19 @@
       }
     }
   },
+  "settings": {
+    "upstream": {"type": "text", "layer": "portable", "label": "Upstream URL"},
+    "proxy.placeholderAuthorization": {"type": "text", "layer": "portable", "label": "Placeholder key OpenCode is handed"},
+    "opencode.providerId": {"type": "text", "layer": "portable", "label": "OpenCode provider id"},
+    "opencode.providerName": {"type": "text", "layer": "portable", "label": "OpenCode provider name"},
+    "opencode.baseURL": {"type": "text", "layer": "portable", "label": "OpenCode provider base URL"},
+    "routing.tierSourceProvider": {"type": "text", "layer": "portable", "label": "Provider whose models name the tiers"},
+    "routing.tierOrder": {"type": "list", "layer": "portable", "label": "Tier order"},
+    "routing.tierFallback": {"type": "list", "layer": "portable", "label": "Tier fallback order"},
+    "routing.defaultContext": {"type": "number", "layer": "portable", "label": "Default context window"},
+    "routing.defaultOutput": {"type": "number", "layer": "portable", "label": "Default output limit"},
+    "routing.loginCommand": {"type": "text", "layer": "portable", "label": "Login command named in a refusal"}
+  },
   "access": [
     {
       "kind": "network",
