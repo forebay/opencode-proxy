@@ -1,4 +1,5 @@
 import type { Catalog, Snapshot } from "./catalog.js";
+import { messageOf } from "./error-message.js";
 import { Relay } from "./relay.js";
 import type { Anthropic, Enums, Handle, LogLine, Pair, Provider, ProviderHandleAnswer, Report, Routing, StepAnswer, StepArgument } from "./services.js";
 import type { ProxySettings } from "./settings.js";
@@ -30,10 +31,6 @@ interface Exchange {
   snapshot: Snapshot;
   refreshed: boolean;
   failureBody?: string;
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArgument {
