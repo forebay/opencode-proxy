@@ -23,13 +23,13 @@ export interface CatalogOptions {
 type EventFacts = Omit<CatalogEventArgument, "catalog" | "now">;
 
 function detailOrMessageOf(error: unknown): string {
-  const { detail } = error as { detail?: unknown };
+  const detail = (error as { detail?: unknown } | null | undefined)?.detail;
   if (typeof detail === "string") return detail;
   return messageOf(error);
 }
 
 function isOutOfMemory(error: unknown, enums: RoutingEnums): boolean {
-  return (error as { status?: unknown }).status === enums.weivel_status.WEIVEL_STATUS_OUT_OF_MEMORY;
+  return (error as { status?: unknown } | null | undefined)?.status === enums.weivel_status.WEIVEL_STATUS_OUT_OF_MEMORY;
 }
 
 function timerKey(kind: number, round: number): string {
