@@ -34,6 +34,7 @@ interface PluginInput {
 interface TokenProbe {
   readonly handled: readonly bigint[];
   readonly cancelled: readonly bigint[];
+  readonly handledMaxTokens: readonly (bigint | number | null)[];
 }
 
 interface Running {
@@ -251,6 +252,17 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
     expect(handled).toHaveLength(2);
     expect(handled.every((token) => typeof token === "bigint")).toBe(true);
     expect(handled[0]).not.toBe(handled[1]);
+  }, RUN_BOUND);
+
+  it("hands a request naming no maximum the model's output limit, and keeps one the client named", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", { output: "321" })]);
+    const { provider } = await configured(run);
+
+    await messages(provider, JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "hi" }] }));
+    await messages(provider, MESSAGES);
+
+    const limits = tokensOf(run, "alpha")?.handledMaxTokens ?? [];
+    expect(limits.map((limit) => (limit === null ? null : Number(limit)))).toEqual([321, 16]);
   }, RUN_BOUND);
 
   it("names the loader's login command when no provider offers the model asked for", async () => {

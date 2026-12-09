@@ -90,6 +90,8 @@ export interface StepAnswer {
   readonly error_type?: string;
   readonly log: readonly LogLine[];
   readonly walk?: Handle;
+  readonly has_output?: number;
+  readonly output?: bigint;
 }
 
 export interface LimitsAnswer {
