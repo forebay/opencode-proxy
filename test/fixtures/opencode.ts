@@ -205,7 +205,12 @@ export async function realOpencodeFiles(home: string): Promise<Map<string, strin
   return files;
 }
 
-/** The variables that keep OpenCode, Bun and npm inside `base`, and out of the real home. */
+/**
+ * The variables that keep OpenCode, Bun and npm inside `base`, and out of the real home.
+ * @implNote `npm_config_audit` is off because OpenCode installs `@opencode-ai/plugin` into each config directory through
+ * an in-process npm and waits for it whenever a plugin is present, and npm's audit of that install can block OpenCode's
+ * main thread for minutes once an advisory names a package in it (spisor S-164).
+ */
 export function isolatedEnvironment(base: string, configDirectory: string): Record<string, string> {
   const home = join(base, "user");
   return {
@@ -225,5 +230,6 @@ export function isolatedEnvironment(base: string, configDirectory: string): Reco
     TMP: join(base, "tmp"),
     TMPDIR: join(base, "tmp"),
     npm_config_cache: join(base, "npm-cache"),
+    npm_config_audit: "false",
   };
 }
