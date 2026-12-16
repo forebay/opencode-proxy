@@ -6,10 +6,6 @@
   "type": "module",
   "license": "MIT",
   "author": "intisy",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/forebay/opencode-proxy.git"
-  },
   "keywords": [
     "proxy",
     "anthropic",

@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   test:
-    uses: intisy/workflows/.github/workflows/test.yml@main
+    uses: naula/workflows/.github/workflows/test.yml@main
     with:
       toolchains: node cmake
       runners: '["ubuntu-latest","windows-latest","macos-latest"]'
