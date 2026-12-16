@@ -52,159 +52,46 @@
         "github:1427561829"
       ],
       "commit": "3d0f344a8882e9b5964587ff7bb4f8a651d3202f",
-      "path": "siblings/typescript"
+      "path": "siblings/typescript",
+      "nested": [
+        "core",
+        "standard",
+        "conformance",
+        "libffi"
+      ]
     },
     {
       "id": "git:f13b30ab5b1c2d06813e323bc9b23ce011134d2e",
       "at": [
         "github:1434954468"
       ],
-      "commit": "57afe60137f42d04a511b1fd87f7fe512c81814c",
-      "path": "siblings/forebay-library"
+      "commit": "991ddaad0c753ca66eec11cecf677521782984bf",
+      "path": "siblings/forebay-library",
+      "nested": [
+        "library",
+        "core",
+        "standard",
+        "libffi",
+        "c",
+        "naula",
+        "download"
+      ]
     },
     {
       "id": "git:47990e995ce01f1ae67bc22efb0559e9542ee1f0",
       "at": [
         "github:1434914426"
       ],
-      "commit": "07633382d1cb4b477ab3d9c12a25f4e735a26bba",
-      "path": "siblings/library"
-    },
-    {
-      "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
-      "at": [
-        "github:1455223370"
-      ],
-      "commit": "5087502beb0737a5af992551a7ab321c44296b42",
-      "path": "siblings/typescript/siblings/core"
-    },
-    {
-      "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
-      "at": [
-        "github:1456093642"
-      ],
-      "commit": "da204e237526ab9ff0c4b0405bb9825492531cee",
-      "path": "siblings/typescript/siblings/standard"
-    },
-    {
-      "id": "git:8f2dedf283e6b152c703cce2dff8e6bb30f589ba",
-      "at": [
-        "github:1426141679"
-      ],
-      "commit": "709bb17946b52fd3d40fa75344ac2fcb6759a5e1",
-      "path": "siblings/typescript/siblings/conformance"
-    },
-    {
-      "id": "git:c6dddbd02bad9654ed58cdb0feb360934d105dec",
-      "at": [
-        "github:321154"
-      ],
-      "commit": "0051b11c99779f8aa9ea912919c8421dea3e7a24",
-      "path": "siblings/typescript/siblings/libffi"
-    },
-    {
-      "id": "git:47990e995ce01f1ae67bc22efb0559e9542ee1f0",
-      "at": [
-        "github:1434914426"
-      ],
-      "commit": "07633382d1cb4b477ab3d9c12a25f4e735a26bba",
-      "path": "siblings/forebay-library/siblings/library"
-    },
-    {
-      "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
-      "at": [
-        "github:1455223370"
-      ],
-      "commit": "5087502beb0737a5af992551a7ab321c44296b42",
-      "path": "siblings/forebay-library/siblings/core"
-    },
-    {
-      "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
-      "at": [
-        "github:1456093642"
-      ],
-      "commit": "da204e237526ab9ff0c4b0405bb9825492531cee",
-      "path": "siblings/forebay-library/siblings/standard"
-    },
-    {
-      "id": "git:c6dddbd02bad9654ed58cdb0feb360934d105dec",
-      "at": [
-        "github:321154"
-      ],
-      "commit": "0051b11c99779f8aa9ea912919c8421dea3e7a24",
-      "path": "siblings/forebay-library/siblings/libffi"
-    },
-    {
-      "id": "git:7a5a7e6514447b1319909a2f20ad10c43ffc3237",
-      "at": [
-        "github:1457141747"
-      ],
-      "commit": "a1f0c9cdd077e65787081b09682f312c90a1d8d2",
-      "path": "siblings/forebay-library/siblings/c"
-    },
-    {
-      "id": "git:f208cfe09b23274fafce2cb15d10451f1bb3b9f8",
-      "at": [
-        "github:1472199689"
-      ],
-      "commit": "eefc970d7687801082359f48c553baf18b1d00bb",
-      "path": "siblings/forebay-library/siblings/naula"
-    },
-    {
-      "id": "git:afb130120c6e180eb1c4ab4d014ee5b52d711aca",
-      "at": [
-        "github:1485076390"
-      ],
-      "commit": "028139842b44c23144e9486506b6072acbc5fc42",
-      "path": "siblings/forebay-library/siblings/download"
-    },
-    {
-      "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
-      "at": [
-        "github:1455223370"
-      ],
-      "commit": "5087502beb0737a5af992551a7ab321c44296b42",
-      "path": "siblings/library/siblings/core"
-    },
-    {
-      "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
-      "at": [
-        "github:1456093642"
-      ],
-      "commit": "da204e237526ab9ff0c4b0405bb9825492531cee",
-      "path": "siblings/library/siblings/standard"
-    },
-    {
-      "id": "git:7a5a7e6514447b1319909a2f20ad10c43ffc3237",
-      "at": [
-        "github:1457141747"
-      ],
-      "commit": "a1f0c9cdd077e65787081b09682f312c90a1d8d2",
-      "path": "siblings/library/siblings/c"
-    },
-    {
-      "id": "git:c6dddbd02bad9654ed58cdb0feb360934d105dec",
-      "at": [
-        "github:321154"
-      ],
-      "commit": "0051b11c99779f8aa9ea912919c8421dea3e7a24",
-      "path": "siblings/library/siblings/libffi"
-    },
-    {
-      "id": "git:f208cfe09b23274fafce2cb15d10451f1bb3b9f8",
-      "at": [
-        "github:1472199689"
-      ],
-      "commit": "eefc970d7687801082359f48c553baf18b1d00bb",
-      "path": "siblings/library/siblings/naula"
-    },
-    {
-      "id": "git:afb130120c6e180eb1c4ab4d014ee5b52d711aca",
-      "at": [
-        "github:1485076390"
-      ],
-      "commit": "028139842b44c23144e9486506b6072acbc5fc42",
-      "path": "siblings/library/siblings/download"
+      "commit": "c5ec8ee7ee9b0036998ab6976639c13a9d5ceb75",
+      "path": "siblings/library",
+      "nested": [
+        "core",
+        "standard",
+        "c",
+        "libffi",
+        "naula",
+        "download"
+      ]
     }
   ]
 }
