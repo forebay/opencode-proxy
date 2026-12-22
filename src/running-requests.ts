@@ -1,6 +1,6 @@
-import type { ExecutionInterrupted, HttpRequestEvent, RequestKind } from "./opencode.js";
+import type { RequestsEnded, HttpRequestEvent, RequestKind } from "./opencode.js";
 
-/** The requests an execution of a Session makes, which its interrupt ends; a title or a `generate` runs beside it. */
+/** The requests an execution of a Session makes, which its end ends; a title or a `generate` runs beside it. */
 const EXECUTION_KINDS: ReadonlySet<RequestKind> = new Set(["primary", "compaction"]);
 
 interface RunningRequest {
@@ -17,7 +17,7 @@ function aborted(request: RunningRequest): void {
 /**
  * The requests being answered for one project folder, so that each can be ended.
  * @implNote OpenCode hands the hook a request without an abort signal, and until the reply's head goes back an
- * interrupt is told only by its event.
+ * interrupt, or OpenCode's own header timeout, is told only by an event.
  */
 export class RunningRequests {
   readonly #running = new Set<RunningRequest>();
@@ -32,10 +32,10 @@ export class RunningRequests {
   }
 
   /**
-   * Ends what the interrupted execution was still asking.
-   * @implNote The event can arrive after the Session's next execution sent its first request, which its time tells apart.
+   * Ends what the execution was still asking.
+   * @implNote The event can arrive after the Session's next request was sent, which its time tells apart.
    */
-  interrupted({ created, data }: ExecutionInterrupted): void {
+  ended({ created, data }: RequestsEnded): void {
     for (const request of this.#running) {
       if (request.sessionID === data.sessionID && EXECUTION_KINDS.has(request.kind) && request.begunAt <= created) aborted(request);
     }

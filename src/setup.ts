@@ -33,12 +33,15 @@ function modelOf(entry: CatalogModel, providerID: string): ModelInfo {
   };
 }
 
-/** Ends the requests of each interrupted execution, until `signal` aborts. */
-async function heardInterrupts(proxy: Proxy, context: OpencodeContext, running: RunningRequests, signal: AbortSignal): Promise<void> {
+/** What OpenCode tells once it stopped waiting for a Session's requests. */
+const ENDINGS = ["session.execution.interrupted", "session.execution.failed", "session.retry.scheduled"] as const;
+
+/** Ends the requests OpenCode stopped waiting for, until `signal` aborts. */
+async function heardEndings(proxy: Proxy, context: OpencodeContext, running: RunningRequests, signal: AbortSignal): Promise<void> {
   try {
-    for await (const event of context.event.subscribe({ types: ["session.execution.interrupted"], signal })) running.interrupted(event);
+    for await (const event of context.event.subscribe({ types: ENDINGS, signal })) running.ended(event);
   } catch (error) {
-    if (!signal.aborted) proxy.warn(`an interrupted request may now run on: OpenCode's events ended: ${messageOf(error)}`);
+    if (!signal.aborted) proxy.warn(`a request OpenCode gave up may now run on: OpenCode's events ended: ${messageOf(error)}`);
   }
 }
 
@@ -66,7 +69,7 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
       },
       { providerID },
     );
-    void heardInterrupts(proxy, context, running, unloaded.signal);
+    void heardEndings(proxy, context, running, unloaded.signal);
     return async () => {
       unloaded.abort();
       stopListening();

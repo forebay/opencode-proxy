@@ -14,9 +14,10 @@ export interface HttpRequestEvent {
   response?: Response;
 }
 
-export interface ExecutionInterrupted {
-  readonly type: "session.execution.interrupted";
-  /** When it was interrupted, in milliseconds since the epoch. */
+/** Told when a Session was interrupted, failed, or waits to ask again, so no request of its execution is awaited. */
+export interface RequestsEnded {
+  readonly type: "session.execution.interrupted" | "session.execution.failed" | "session.retry.scheduled";
+  /** When it happened, in milliseconds since the epoch. */
   readonly created: number;
   readonly data: { readonly sessionID: string };
 }
@@ -62,6 +63,6 @@ export interface OpencodeContext {
     hook(name: "http.request", callback: (event: HttpRequestEvent) => Promise<void>, options: { readonly providerID: string }): Promise<Registration>;
   };
   readonly event: {
-    subscribe(options: { readonly types: readonly ["session.execution.interrupted"]; readonly signal: AbortSignal }): AsyncIterable<ExecutionInterrupted>;
+    subscribe(options: { readonly types: readonly RequestsEnded["type"][]; readonly signal: AbortSignal }): AsyncIterable<RequestsEnded>;
   };
 }

@@ -252,13 +252,17 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     expect(probe()?.releasedWhileReading).toBe(0);
   }, RUN_BOUND);
 
-  it("cancels the provider's call by the token it carried once OpenCode interrupts the session before an answer", async () => {
+  it.each([
+    ["interrupts the session", "session.execution.interrupted"],
+    ["gave up waiting and asks again", "session.retry.scheduled"],
+    ["gave up waiting for good", "session.execution.failed"],
+  ] as const)("cancels the provider's call by the token it carried once OpenCode %s before an answer", async (_what, type) => {
     const run = await started([proxyInstall(), providerInstall("alpha", "hang-handle")]);
     const { opencode } = await setUp(run);
 
     const answer = messages(opencode, MESSAGES);
     await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(1);
-    opencode.interrupt("ses_test", Date.now());
+    opencode.interrupt("ses_test", Date.now(), type);
 
     await expect(answer).rejects.toMatchObject({ name: "AbortError" });
     await expect.poll(() => tokensOf(run, "alpha")?.cancelled.length, { timeout: 5_000 }).toBe(1);

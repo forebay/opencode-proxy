@@ -37,10 +37,10 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
 - `src/plugin.ts`: activation; opens the catalog and registers `opencode-proxy:opencode-plugin`.
 - `src/setup.ts`: `setup`, writing C's model entries as OpenCode's models and answering each request of the hook.
 - `src/opencode.ts`: the part of OpenCode's plugin context the proxy uses, so nothing of OpenCode's is imported.
-- `src/running-requests.ts`: the requests being answered, each ended when OpenCode's `session.execution.interrupted`
-  event names its session or its project folder unloads. The hook hands over no abort signal, and only once the reply's
-  head went back does OpenCode cancel the stream itself. A title or a `generate` is not ended, since it runs beside the
-  execution.
+- `src/running-requests.ts`: the requests being answered, each ended when its project folder unloads or OpenCode tells
+  that its session was interrupted, failed or waits to ask again (OpenCode waits 5 minutes for a reply's head and tries
+  3 more times). The hook hands over no abort signal, and only once the reply's head went back does OpenCode cancel the
+  stream itself. A title or a `generate` is not ended, since it runs beside the execution.
 - `src/fetch.ts`: one request: `anthropic.route_request`; the model routes are answered from the catalog's entries
   and `anthropic.model_listing` or `model_lookup`, a messages body is decoded by `anthropic.decode_request`, and every
   other request is walked as a pass-through. No arrival is asked, since no request crossed a socket.
@@ -84,9 +84,10 @@ out by `runtime_testing` through runtime's own writers, so its layout has one ow
   hook answers the request and a local server at the provider's base URL counts none.
 - `test/opencode.test.ts` writes the in-process entry into an isolated OpenCode home and runs `opencode models` and
   `opencode run` against the test provider, one OpenCode after another, two at once, and one interrupted before and one
-  after its reply began. It asserts no OpenCode process left, no JavaScript listen after the entry loaded, the pinned
-  koffi loaded, no `auth.json` or OpenCode config file, and nothing of the run under the real home's OpenCode and Bun
-  folders.
+  after its reply began. It has every kind of request OpenCode sends decoded, and a run whose accounts are all limited
+  end at once with the reset time. It asserts no OpenCode process left, no JavaScript listen after the entry loaded, the
+  pinned koffi loaded, no `auth.json` or OpenCode config file, and nothing of the run under the real home's OpenCode and
+  Bun folders.
 - `test/opencode-version.json` pins the oldest OpenCode supported, which every system tests, and the newest, which Linux
   tests as well. Vitest's global setup installs them once into `node_modules/.cache/opencode`, which needs the network.
 - Every OpenCode run is `--standalone`, since otherwise it joins or starts the user's shared server on its fixed port,
