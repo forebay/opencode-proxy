@@ -52,10 +52,13 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
   const providerID = String(providerId);
   const info = { id: providerID, name: String(providerName), activation: "enabled", package: ANTHROPIC_CLIENT, settings: { baseURL, apiKey: proxy.settings.placeholderAuthorization } } as const;
   return async (context) => {
-    const { entries } = await proxy.catalog.current();
+    await proxy.catalog.current();
     const running = new RunningRequests();
     const unloaded = new AbortController();
-    const provider = await context.provider.transform((editor) => editor.add({ info, models: entries.map((entry) => modelOf(entry, providerID)) }));
+    const provider = await context.provider.transform((editor) => editor.add({ info, models: proxy.catalog.entries.map((entry) => modelOf(entry, providerID)) }));
+    const stopListening = proxy.catalog.onChange(() => {
+      context.provider.reload().catch((error: unknown) => proxy.warn(`OpenCode still lists the earlier models: ${messageOf(error)}`));
+    });
     const requests = await context.session.hook(
       "http.request",
       async (event) => {
@@ -66,6 +69,7 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
     void heardInterrupts(proxy, context, running, unloaded.signal);
     return async () => {
       unloaded.abort();
+      stopListening();
       await requests.dispose();
       await provider.dispose();
       running.endAll();

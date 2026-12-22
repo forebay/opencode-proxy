@@ -16,19 +16,21 @@ export interface Registered {
 
 /**
  * OpenCode's plugin context as the proxy sees it, for one project folder: it keeps what is registered, replays the
- * transforms when read and sends a request through the hooks scoped to its provider.
+ * transforms on a change or a reload, never on a read, and sends a request through the hooks scoped to its provider.
  */
 export class FakeOpencode implements OpencodeContext {
   readonly #transforms = new Set<(editor: ProviderEditor) => void>();
   readonly #hooks = new Set<{ readonly providerID: string; readonly run: RequestHook }>();
   readonly #listeners = new Set<(event: ExecutionInterrupted) => void>();
-  reloads = 0;
+  #registry: readonly Registered[] = [];
 
   readonly provider = {
-    transform: async (callback: (editor: ProviderEditor) => void): Promise<Registration> => registeredIn(this.#transforms, callback),
-    reload: async (): Promise<void> => {
-      this.reloads += 1;
+    transform: async (callback: (editor: ProviderEditor) => void): Promise<Registration> => {
+      const { dispose } = registeredIn(this.#transforms, callback);
+      this.#rebuilt();
+      return { dispose: async () => dispose().then(() => this.#rebuilt()) };
     },
+    reload: async (): Promise<void> => this.#rebuilt(),
   };
 
   readonly session = {
@@ -44,12 +46,10 @@ export class FakeOpencode implements OpencodeContext {
     return this.#transforms.size + this.#hooks.size + this.#listeners.size;
   }
 
-  /** The one provider the transforms add, as OpenCode's registry holds it once it rebuilt. */
+  /** The one provider the transforms added, as OpenCode's registry holds it since it last rebuilt. */
   registered(): Registered {
-    const added: Registered[] = [];
-    for (const transform of this.#transforms) transform({ add: (source) => added.push(source) });
-    if (added.length !== 1) throw new Error(`the plugin added ${added.length} providers`);
-    return added[0]!;
+    if (this.#registry.length !== 1) throw new Error(`the plugin added ${this.#registry.length} providers`);
+    return this.#registry[0]!;
   }
 
   /** Sends a request as OpenCode does: through the provider's hooks, failing when none answered it. */
@@ -66,6 +66,12 @@ export class FakeOpencode implements OpencodeContext {
   /** Tells the plugin that `sessionID`'s execution was interrupted `at` that time. */
   interrupt(sessionID: string, at: number): void {
     for (const listener of this.#listeners) listener({ type: "session.execution.interrupted", created: at, data: { sessionID } });
+  }
+
+  #rebuilt(): void {
+    const added: Registered[] = [];
+    for (const transform of this.#transforms) transform({ add: (source) => added.push(source) });
+    this.#registry = added;
   }
 
   async *#events(signal: AbortSignal): AsyncGenerator<ExecutionInterrupted> {

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Catalog } from "../src/catalog.js";
-import type { CatalogEventAnswer, CatalogEventArgument, LogLine, Provider, Routing, RoutingEnums, RoutingProfile } from "../src/services.js";
+import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, LogLine, Provider, Routing, RoutingEnums, RoutingProfile } from "../src/services.js";
 
 interface Pending {
   resolve(answer: CatalogEventAnswer): void;
@@ -41,6 +41,8 @@ const ASKING_ANSWER: CatalogEventAnswer = {
   released: [],
   log: [],
 };
+
+const NOTHING_ANSWER: CatalogEventAnswer = { wait_round: 0, ask_round: 0, asks: [], timers: [], released: [], log: [] };
 
 afterEach(() => {
   vi.useRealTimers();
@@ -83,6 +85,34 @@ describe("the catalog's answer for a provider whose models were refused", () => 
     await settledOrHung(new Promise(() => undefined));
 
     expect(events[1]).toMatchObject({ kind: ENUMS.forebay_catalog_event_kind.FOREBAY_CATALOG_ANSWERED, implementation: "implementation-1", failed: 1, message: "null" });
+    catalog.release();
+    await reading;
+  });
+});
+
+describe("the catalog's listeners", () => {
+  it("hear a change no request waited for, once, and nothing after they stopped", async () => {
+    const pending: Pending[] = [];
+    const entries: CatalogModel[] = [];
+    const routing: Routing = { ...heldRouting(pending, { count: 0 }), catalog_read: async () => ({ implementations: [], providers: [], slots: [], entries: [...entries] }) };
+    const provider = { models: async () => ({ provider: { provider: "alpha" } }) } as unknown as Provider;
+    const catalog = await Catalog.opened({ providers: () => [provider], routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, writeLog: () => undefined, now: () => 0 });
+    const heard: string[][] = [];
+    const stop = catalog.onChange(() => heard.push(catalog.entries.map((entry) => entry.id)));
+    const reading = catalog.current().catch(() => undefined);
+
+    entries.push({ id: "gained" });
+    pending[0]!.resolve({ ...ASKING_ANSWER, asks: ["implementation-1", "implementation-1", "implementation-1"] });
+    await expect.poll(() => pending.length).toBe(4);
+    pending[1]!.resolve(NOTHING_ANSWER);
+    await expect.poll(() => heard).toEqual([["gained"]]);
+    pending[2]!.resolve(NOTHING_ANSWER);
+    stop();
+    entries.push({ id: "gained later" });
+    pending[3]!.resolve(NOTHING_ANSWER);
+    await expect.poll(() => catalog.entries.length).toBe(2);
+
+    expect(heard).toEqual([["gained"]]);
     catalog.release();
     await reading;
   });

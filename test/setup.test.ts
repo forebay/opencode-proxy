@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startHost, type RunningHost } from "@weivel/typescript/program";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpencodePlugin } from "../src/setup.js";
 import { FakeOpencode, type Asked } from "./fixtures/context.js";
 import { bundled, homeWith, HOST_ID, LANGUAGE, processRecords, REPOSITORY, type Home, type Install } from "./fixtures/home.js";
@@ -12,6 +12,8 @@ const MODEL = "claude-sonnet-4-5";
 const MESSAGES = JSON.stringify({ model: MODEL, max_tokens: 16, messages: [{ role: "user", content: "hi" }] });
 const STREAMED_MESSAGES = JSON.stringify({ model: MODEL, max_tokens: 16, stream: true, messages: [{ role: "user", content: "hi" }] });
 const RUN_BOUND = 60_000;
+/** C asks the providers again for a model nobody offers only once this much time passed since the last ask. */
+const PAST_THE_ASKING_INTERVAL = 60 * 60_000;
 const SERVICE = "opencode-proxy:opencode-plugin";
 
 /** What the test provider records of the tokens its calls carried. */
@@ -112,6 +114,7 @@ beforeEach(async () => {
 afterAll(() => bundles?.remove());
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   const records: string[] = [];
   for (const run of running.splice(0).reverse()) {
     try {
@@ -149,6 +152,21 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     const { opencode } = await setUp(run);
 
     expect(opencode.registered().models[0]!.compatibility).toEqual({ supportsSystemUpdates: false, supportsEffortUpdates: false, supportsThinkingBlockBinding: false });
+  }, RUN_BOUND);
+
+  it("lists a model a provider gained after the setup, in each project folder still loaded", async () => {
+    const now = Date.now;
+    let later = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now() + later);
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", { firstAskModel: "claude-first" })]);
+    const [first, second] = [await setUp(run), await setUp(run)];
+    const listed = ({ opencode }: Folder): string[] => opencode.registered().models.map((model) => model.id);
+    expect([listed(first), listed(second)]).toEqual([["claude-first"], ["claude-first"]]);
+
+    later = PAST_THE_ASKING_INTERVAL;
+    await messages(first.opencode, JSON.stringify({ model: "claude-offered-by-none", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }));
+
+    await expect.poll(() => [listed(first), listed(second)], { timeout: 5_000 }).toEqual([[MODEL], [MODEL]]);
   }, RUN_BOUND);
 
   it("serves two project folders of one process, and goes on serving one once the other unloaded", async () => {

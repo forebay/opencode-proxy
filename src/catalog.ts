@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { messageOf } from "./error-message.js";
 import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogTimer, Handle, LogLine, Provider, Routing, RoutingEnums, RoutingProfile, Slot } from "./services.js";
 
@@ -46,6 +47,8 @@ export class Catalog {
   readonly #timers = new Map<string, NodeJS.Timeout>();
   readonly #parked = new Map<number, (() => void)[]>();
   readonly #names = new WeakMap<Provider, string>();
+  readonly #listeners = new Set<() => void>();
+  #entries: readonly CatalogModel[] = [];
   #byName = new Map<string, Provider>();
   #named = 0;
   #released = false;
@@ -74,9 +77,21 @@ export class Catalog {
     return this.#read();
   }
 
+  /** The models as they were last read. */
+  get entries(): readonly CatalogModel[] {
+    return this.#entries;
+  }
+
+  /** Calls `listener` whenever `entries` changed, until the answered function is called. */
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  }
+
   release(): void {
     if (this.#released) return;
     this.#released = true;
+    this.#listeners.clear();
     for (const timer of this.#timers.values()) clearTimeout(timer);
     this.#timers.clear();
     for (const waiters of this.#parked.values()) waiters.forEach((resume) => resume());
@@ -105,6 +120,7 @@ export class Catalog {
   async #read(): Promise<Snapshot> {
     if (this.#released) throw new Error("the catalog was released, so the proxy is stopping");
     const read = await this.#options.routing.catalog_read({ argument: { catalog: this.#handle } });
+    this.#keep(read.entries);
     const names = read.providers.map((answer) => answer.provider);
     const byName = new Map<string, Provider>();
     read.implementations.forEach((implementation, index) => {
@@ -112,6 +128,20 @@ export class Catalog {
       if (provider !== undefined) byName.set(names[index]!, provider);
     });
     return { names, byName, catalog: read.providers, slots: read.slots, entries: read.entries };
+  }
+
+  #keep(entries: readonly CatalogModel[]): void {
+    if (isDeepStrictEqual(entries, this.#entries)) return;
+    this.#entries = entries;
+    for (const listener of this.#listeners) listener();
+  }
+
+  /** Performs what an event no request waits on answered, then reads the models, so a change is told without a request. */
+  async #settled(answer: CatalogEventAnswer): Promise<void> {
+    this.#acted(answer);
+    await this.#read().catch((error: unknown) => {
+      if (!this.#released) this.#warn(error);
+    });
   }
 
   async #requested(kind: number): Promise<void> {
@@ -183,7 +213,7 @@ export class Catalog {
       if (isOutOfMemory(error, this.#options.enums)) setImmediate(() => void this.#fired(kind, round));
       return;
     }
-    if (!this.#released) this.#acted(answer);
+    if (!this.#released) await this.#settled(answer);
   }
 
   /** @implNote A refused ANSWERED is only logged: its round closes at its own round close timer. */
@@ -203,7 +233,7 @@ export class Catalog {
       this.#warn(error);
       return;
     }
-    if (!this.#released) this.#acted(answer);
+    if (!this.#released) await this.#settled(answer);
   }
 
   #warn(error: unknown): void {

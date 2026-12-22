@@ -25,12 +25,12 @@ refuses to run. Each model is declared unable to take what only Anthropic's own 
 the middle of a conversation, a thinking block binding), since OpenCode otherwise decides that by the model's id.
 
 Every request a session makes to that provider (`primary`, `compaction`, `title` and `generate`) reaches the
-`http.request` hook, which sets the event's `response`, so OpenCode never opens a connection. OpenCode's documentation
-shows that hook only for editing a request; setting the response is in its published types and code, and
+`http.request` hook, which sets the event's `response`, so OpenCode never opens a connection. OpenCode's
+documentation shows that hook only for editing a request; setting the response is in its published types and code, and
 `test/takeover.test.ts` guards it on every pinned version. No config file is edited and no credential is written.
 
-**Limit:** a request OpenCode makes outside a session (`ctx.experimental.generate`, which only another plugin calls) runs
-no hook, so it goes to the provider's base URL, which no server answers, and fails.
+**Limit:** a request OpenCode makes outside a session (`ctx.experimental.generate`, which only another plugin calls)
+runs no hook, so it goes to the provider's base URL, which no server answers, and fails.
 
 ## Structure
 
@@ -55,7 +55,8 @@ no hook, so it goes to the provider's base URL, which no server answers, and fai
 - `src/pass-through.ts`: `routing.pass_through` and `reply_headers`, the answer reported rewritten since `fetch`
   decodes a compressed body itself, and `routing.failure` for an unreachable upstream.
 - `src/catalog.ts`: the providers' models, kept by forebay-library's catalog object; it performs the asks and sets the
-  timers C names and parks each request on the round C names.
+  timers C names and parks each request on the round C names. It tells `setup` when the models changed, which asks
+  OpenCode to `reload` its providers, since OpenCode's server runs for days.
 - `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`, and the settings file C names to the
   user from its `settings_file`.
 - `src/zone.ts`: the machine's zone offset and its en-US and en-GB short names at an instant, from `Intl`; C chooses
@@ -82,9 +83,10 @@ out by `runtime_testing` through runtime's own writers, so its layout has one ow
 - `test/takeover.test.ts` runs a bare plugin, with nothing of ours in it, inside the real OpenCode: its `http.request`
   hook answers the request and a local server at the provider's base URL counts none.
 - `test/opencode.test.ts` writes the in-process entry into an isolated OpenCode home and runs `opencode models` and
-  `opencode run` against the test provider, one OpenCode after another, two at once and one interrupted, asserting no OpenCode process
-  left, no JavaScript listen after the entry loaded, the pinned koffi loaded, no `auth.json` or OpenCode config file, and
-  nothing of the run under the real home's OpenCode and Bun folders.
+  `opencode run` against the test provider, one OpenCode after another, two at once, and one interrupted before and one
+  after its reply began. It asserts no OpenCode process left, no JavaScript listen after the entry loaded, the pinned
+  koffi loaded, no `auth.json` or OpenCode config file, and nothing of the run under the real home's OpenCode and Bun
+  folders.
 - `test/opencode-version.json` pins the oldest OpenCode supported, which every system tests, and the newest, which Linux
   tests as well. Vitest's global setup installs them once into `node_modules/.cache/opencode`, which needs the network.
 - Every OpenCode run is `--standalone`, since otherwise it joins or starts the user's shared server on its fixed port,
