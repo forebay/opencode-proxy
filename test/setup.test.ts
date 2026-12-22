@@ -355,7 +355,9 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     opencode.tell("session.compaction.started", announcedAt);
     const announced = compacted();
     await handled(2);
-    opencode.tell("session.execution.interrupted", Date.now());
+    const interruptedAt = Date.now();
+    opencode.tell("session.execution.interrupted", interruptedAt);
+    await expect.poll(() => Date.now()).toBeGreaterThan(interruptedAt);
     const after = compacted();
     await handled(3);
     opencode.tell("session.execution.interrupted", Date.now());

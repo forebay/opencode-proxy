@@ -100,6 +100,8 @@ out by `runtime_testing` through runtime's own writers, so its layout has one ow
 - `test/setup.test.ts` lays out a temporary home with the four `SPISOR_*` places under it, installs the proxy and the
   test provider of `test/fixtures/provider/` into it, runs `runtime` under weivel/typescript's `startHost` in process,
   and calls the service with a context of its own that records what is registered and sends requests through the hook.
+- `test/running-requests.test.ts` says for each order of a request and an event which requests end, under a clock of its
+  own.
 - `test/takeover.test.ts` runs a bare plugin, with nothing of ours in it, inside the real OpenCode: its `http.request`
   hook answers the request and a local server at the provider's base URL counts none.
 - `test/opencode.test.ts` writes the in-process entry into an isolated OpenCode home and runs `opencode models` and
