@@ -83,6 +83,7 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
     const requests = await context.session.hook(
       "http.request",
       async (event) => {
+        if (event.response !== undefined) return;
         event.response = await running.during(event, (signal) => answered(proxy, event.request, signal));
       },
       { providerID },

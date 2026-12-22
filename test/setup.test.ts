@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { startHost, type RunningHost } from "@weivel/typescript/program";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { HttpRequestEvent } from "../src/opencode.js";
 import type { OpencodePlugin } from "../src/setup.js";
 import { FakeOpencode, type Asked } from "./fixtures/context.js";
 import { bundled, homeWith, HOST_ID, LANGUAGE, processRecords, REPOSITORY, type Home, type Install } from "./fixtures/home.js";
@@ -199,6 +200,20 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
 
     expect(first.opencode.registrations).toBe(0);
     expect((await messages(second.opencode, MESSAGES)).status).toBe(200);
+  }, RUN_BOUND);
+
+  it("leaves a request its loader already answered alone, asking no provider and no upstream", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    const opencode = new FakeOpencode();
+    const already = async (event: HttpRequestEvent): Promise<void> => void (event.response = new Response("already answered"));
+    await opencode.session.hook("http.request", already, { providerID: "forebay" });
+    await run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!(opencode);
+
+    const answer = await messages(opencode, MESSAGES);
+
+    expect(await answer.text()).toBe("already answered");
+    expect(tokensOf(run, "alpha")?.handled).toEqual([]);
+    expect(upstream.received).toEqual([]);
   }, RUN_BOUND);
 
   it("answers a plain request through the provider", async () => {

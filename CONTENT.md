@@ -35,6 +35,9 @@ Every request a session makes to that provider (`primary`, `compaction`, `title`
 documentation shows that hook only for editing a request; setting the response is in its published types and code, and
 `test/takeover.test.ts` guards it on every pinned version. No config file is edited and no credential is written.
 
+A request whose event already holds a `response` is left alone: the loader's entry answers for a model nothing serves
+with the reason, which would otherwise go on to `upstream`.
+
 **Limit:** a request OpenCode makes outside a session (`ctx.experimental.generate`, which only another plugin calls)
 runs no hook, so it goes to the provider's base URL, which no server answers, and fails.
 
@@ -45,8 +48,8 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
 - `src/opencode.ts`: the part of OpenCode's plugin context the proxy uses, so nothing of OpenCode's is imported.
 - `src/running-requests.ts`: the requests being answered in every project folder, each ended when OpenCode tells that
   its session was interrupted, failed or waits to ask again (OpenCode waits 5 minutes for a reply's head and tries 3
-  more times). The hook hands over no abort signal, and only once the reply's head went back does OpenCode cancel the stream
-  itself. What runs beside the execution is not ended: a title, a `generate`, and a compaction OpenCode computes ahead
+  more times). The hook hands over no abort signal, and only once the reply's head went back does OpenCode cancel the
+  stream itself. What runs beside the execution is not ended: a title, a `generate`, and a compaction OpenCode computes ahead
   of need, which it announces with no `session.compaction.started`.
 - `src/fetch.ts`: one request: `anthropic.route_request`; the model routes are answered from the catalog's entries
   and `anthropic.model_listing` or `model_lookup`, a messages body is decoded by `anthropic.decode_request`, and every
