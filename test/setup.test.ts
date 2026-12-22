@@ -695,6 +695,20 @@ describe("what the proxy sends upstream", () => {
     expect(took).toBeLessThan(1_000);
   }, RUN_BOUND);
 
+  it("is told of in the log once another of two providers of one unmapped model serves it", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain")]);
+    const { opencode } = await setUp(run);
+
+    const first = await (await messages(opencode, MESSAGES)).text();
+    membership(run, "alpha").leave();
+    const later = [await (await messages(opencode, MESSAGES)).text(), await (await messages(opencode, MESSAGES)).text()];
+    await run.host.stop();
+
+    expect(first).toContain("served by alpha");
+    for (const answer of later) expect(answer).toContain("served by beta");
+    expect(loggedIn(run.home).split(`beta served ${MODEL}, which alpha served before`).length - 1).toBe(1);
+  }, RUN_BOUND);
+
   it("is a listing of models, a lookup and a body the proxy cannot read from a session with no provider and nothing mapped alone", async () => {
     const unreadable = JSON.stringify({ model: MODEL, max_tokens: 16, messages: [{ role: "user", content: "a\u0000b" }] });
     const asked = [["GET", "/models?limit=1000"], ["GET", `/models/${MODEL}`], ["POST", "/messages"], ["POST", "/messages/count_tokens"]] as const;

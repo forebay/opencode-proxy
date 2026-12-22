@@ -13,6 +13,7 @@ export interface Proxy {
   readonly settings: ProxySettings;
   readonly limits: LimitsAnswer;
   readonly catalog: Catalog;
+  readonly servedBy: Map<string, string>;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   /** Logs a warning of the plugin's own. */
   readonly warn: (message: string) => void;
@@ -83,7 +84,7 @@ async function routed(proxy: Proxy, request: Request, outlet: Outlet): Promise<v
   const through = { routing: proxy.routing, enums: proxy.enums.routing, anthropic: proxy.anthropic, upstream, placeholderAuthorization, keyHeaders: route.key_headers ?? [], writeLog: proxy.writeLog };
   const undecoded: Undecoded = { method: request.method, url: path, headers: request.headers, body };
   const estimateTokens = async (): Promise<void> => written(outlet, await proxy.anthropic.estimate_tokens({ argument: { bytes: body } }));
-  const walker = { routing: proxy.routing, anthropic: proxy.anthropic, enums: proxy.enums, settings: proxy.settings, catalog: proxy.catalog, writeLog: proxy.writeLog, passThrough: () => passThrough(through, undecoded, outlet), estimateTokens };
+  const walker = { routing: proxy.routing, anthropic: proxy.anthropic, enums: proxy.enums, settings: proxy.settings, catalog: proxy.catalog, servedBy: proxy.servedBy, writeLog: proxy.writeLog, passThrough: () => passThrough(through, undecoded, outlet), estimateTokens };
   await walk(walker, walked, outlet);
 }
 

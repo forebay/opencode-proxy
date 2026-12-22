@@ -77,6 +77,8 @@ export interface StepArgument {
   readonly report?: Report;
   /** A forebay_operation. */
   readonly operation: number;
+  /** The provider that last answered a request for the model in this session. */
+  readonly served_by?: string;
 }
 
 export interface StepAnswer {

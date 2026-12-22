@@ -71,6 +71,34 @@ describe("the catalog's I/O around its release", () => {
 });
 
 describe("the catalog's answer for a provider whose models were refused", () => {
+  it("reports an answer refused on its way into C as failed, logging the refusal only when that is refused too", async () => {
+    const events: CatalogEventArgument[] = [];
+    const logged: LogLine[] = [];
+    const routing = heldRouting([], { count: 0 });
+    let refusals = 1;
+    routing.catalog_event = async ({ argument }) => {
+      events.push(argument);
+      if (argument.kind === ENUMS.forebay_catalog_event_kind.FOREBAY_CATALOG_READ) return { ...ASKING_ANSWER, wait_round: 0 };
+      if (refusals-- > 0) throw new Error("it holds a NUL");
+      return NOTHING_ANSWER;
+    };
+    const provider = { models: async () => ({ provider: { provider: "alpha" } }) } as unknown as Provider;
+    const catalog = await Catalog.opened({ providers: () => [provider], routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, writeLog: (lines) => logged.push(...lines), now: () => 0 });
+
+    await catalog.current();
+    await settledOrHung(new Promise(() => undefined));
+    const loggedOnce = logged.length;
+    refusals = 2;
+    await catalog.current();
+    await settledOrHung(new Promise(() => undefined));
+    catalog.release();
+
+    const answered = events.filter(({ kind }) => kind === ENUMS.forebay_catalog_event_kind.FOREBAY_CATALOG_ANSWERED);
+    expect(answered.map(({ failed }) => failed)).toEqual([undefined, 1, undefined, 1]);
+    expect(answered[1]).toMatchObject({ round: 1, implementation: "implementation-1", message: "it holds a NUL" });
+    expect([loggedOnce, logged.length]).toEqual([0, 1]);
+  });
+
   it("reports a null rejection as a failed answer whose message is its text", async () => {
     const pending: Pending[] = [];
     const events: CatalogEventArgument[] = [];

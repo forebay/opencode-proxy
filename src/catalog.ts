@@ -235,7 +235,6 @@ export class Catalog {
     if (!this.#released) await this.#settled(answer);
   }
 
-  /** @implNote A refused ANSWERED is only logged: its round closes at its own round close timer. */
   async #asked(round: number, implementation: string): Promise<void> {
     let facts: EventFacts;
     try {
@@ -245,14 +244,22 @@ export class Catalog {
       facts = { kind: this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_ANSWERED, round, implementation, failed: 1, message: detailOrMessageOf(error) };
     }
     if (this.#released) return;
-    let answer: CatalogEventAnswer;
+    const answer = await this.#event(facts).catch((error: unknown) => this.#failed(facts, error));
+    if (answer !== undefined && !this.#released) await this.#settled(answer);
+  }
+
+  /**
+   * Reports the answer `refused` stopped as failed, so its provider is asked again after the usual pause; C's refusal of
+   * that too means it settled the ask itself, and only the first refusal is logged.
+   */
+  async #failed(facts: EventFacts, refused: unknown): Promise<CatalogEventAnswer | undefined> {
+    const { kind, round, implementation } = facts;
     try {
-      answer = await this.#event(facts);
-    } catch (error) {
-      this.#warn(error);
-      return;
+      return await this.#event({ kind, round, implementation, failed: 1, message: detailOrMessageOf(refused) });
+    } catch {
+      this.#warn(refused);
+      return undefined;
     }
-    if (!this.#released) await this.#settled(answer);
   }
 
   #warn(error: unknown): void {

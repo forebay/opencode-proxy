@@ -86,7 +86,8 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   timers C names and parks each request that waits on the round C names. A listing waits for an open round; any other
   request reads the catalog as it stands and waits only when a step answers refresh models. It tells `setup` when the
   models changed, which asks OpenCode to `reload` its providers, since OpenCode's server runs for days. It reports a
-  provider that joins or leaves at once, so one that comes and goes between two requests counts too.
+  provider that joins or leaves at once, so one that comes and goes between two requests counts too. An answer
+  refused on its way into C, or by it, counts as failed, so the provider is asked again after the usual pause.
 - `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`, and the settings file C names to the
   user from its `settings_file`.
 - `src/zone.ts`: the machine's zone offset and its en-US and en-GB short names at an instant, from `Intl`; C chooses
@@ -107,9 +108,13 @@ answers.
 
 A count of tokens is answered as its message would be, but for a model that is served with an estimate made here, which
 the log says; a batch and any other prompt is a 400 but in that one case, and so is every other request that came with a
-body but the few writes `route_request` lets pass; a map that cannot be read makes all of them a 503 saying why. In that
+body and every other write; a map that cannot be read makes all of them a 503 saying why. In that
 one case `/v1/models`, a lookup and a body C cannot read go upstream too, as without the proxy. A doubled or trailing
 slash and an escape in the path name the same request.
+
+Of two providers that offer a model the user mapped to neither, the first in order serves it, but until it has answered
+which models it serves the other does. The log says once when a model moves (`beta served ..., which alpha served
+before`); a slot in the model map keeps it at one.
 
 OpenCode asks again after a 503 up to 10 times, telling the reason only as a retry, so each 503 carries
 `x-should-retry: false` but "has not answered yet", which another try may end. OpenCode then ends the turn at once with
