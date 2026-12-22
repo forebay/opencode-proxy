@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { startHost, type RunningHost } from "@weivel/typescript/program";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,8 @@ const RUN_BOUND = 60_000;
 /** C asks the providers again for a model nobody offers only once this much time passed since the last ask. */
 const PAST_THE_ASKING_INTERVAL = 60 * 60_000;
 const SERVICE = "opencode-proxy:opencode-plugin";
+/** A model's own id, another writing of it, each other tier, and an id nobody knows. */
+const EVERY_MODEL = [MODEL, "claude-sonnet-4-5-20250929", "sonnet", "claude-haiku-4-5", "claude-opus-4-5", "claude-fable-5", "unknown-model"];
 
 /** What the test provider records of the tokens its calls carried. */
 interface TokenProbe {
@@ -49,6 +51,20 @@ function chainOfBoth(): Record<string, unknown> {
   return { routing: { modelMap: { default: chain } } };
 }
 
+/** The user's stored model map, each slot the one `provider/model` given. */
+function mapped(slots: Record<string, string>): Record<string, unknown> {
+  const chains = Object.entries(slots).map(([slot, target]) => {
+    const [provider, model] = target.split("/");
+    return [slot, [{ provider, model }]];
+  });
+  return { routing: { modelMap: Object.fromEntries(chains) } };
+}
+
+/** The request body asking for `model`. */
+function asking(model: string): string {
+  return JSON.stringify({ model, max_tokens: 16, messages: [{ role: "user", content: "hi" }] });
+}
+
 function providerInstall(id: string, mode: string, settings: Record<string, unknown> = {}): Install {
   const manifest = {
     api: 1,
@@ -64,8 +80,9 @@ function providerInstall(id: string, mode: string, settings: Record<string, unkn
   return { manifest, bundle: providerBundle, settings: { mode, name: id, model: MODEL, ...settings } };
 }
 
-async function started(installs: readonly Install[]): Promise<Running> {
+async function started(installs: readonly Install[], prepared: (home: Home) => void = () => undefined): Promise<Running> {
   const home = await homeWith(installs);
+  prepared(home);
   const quiet = (): void => undefined;
   const host = await startHost({ hostLibraryPath: home.runtime, arguments: [LANGUAGE, HOST_ID, "in-process"], log: { debug: quiet, info: quiet, warn: quiet, error: quiet } });
   const run = { home, host };
@@ -104,7 +121,7 @@ function messages(opencode: FakeOpencode, body: string, asked?: Asked): Promise<
 
 beforeAll(async () => {
   bundles = scratchHome({ prefix: "ocp-bundles-", libraries: {}, environment: () => ({}), files: () => [] });
-  proxyBundle = await bundled(join(REPOSITORY, "src", "plugin.ts"), join(bundles.base, "proxy"));
+  proxyBundle = await bundled(join(REPOSITORY, "test", "fixtures", "proxy", "index.ts"), join(bundles.base, "proxy"));
   providerBundle = await bundled(join(REPOSITORY, "test", "fixtures", "provider", "index.ts"), join(bundles.base, "provider"));
 }, RUN_BOUND);
 
@@ -128,6 +145,34 @@ afterEach(async () => {
   await upstream.close();
   expect(records).toEqual([]);
 });
+
+/** Sends a POST of `body` to `path` below the provider's base URL, as another plugin might. */
+function posted(opencode: FakeOpencode, path: string, body: string): Promise<Response> {
+  return opencode.send(path, { method: "POST", headers: { "content-type": "application/json", "x-api-key": placeholderAuthorization() }, body });
+}
+
+/** Has the provider join the host or leave it, as one does that starts or whose process ended. */
+function membership(run: Running, provider: string): { join(): void; leave(): void } {
+  return run.host.service(provider, `${provider}:probe`)!;
+}
+
+/** Expects the refusal, as Anthropic's error, whose message holds `why`. */
+async function expectRefused(answer: Response, why: string): Promise<void> {
+  const body = await answer.text();
+  expect(answer.status, body).toBe(503);
+  expect(JSON.parse(body)).toMatchObject({ type: "error", error: { type: "api_error", message: expect.stringContaining(why) } });
+}
+
+/** Asks for each model in turn, expecting every one refused for `why`. */
+async function expectEveryModelRefused(opencode: FakeOpencode, why: string): Promise<void> {
+  for (const model of EVERY_MODEL) await expectRefused(await messages(opencode, asking(model)), why);
+}
+
+/** Every line the loader's log holds, readable once the run stopped and its writer wrote them. */
+function loggedIn(home: Home): string {
+  const files = (readdirSync(home.base, { recursive: true }) as string[]).filter((file) => file.endsWith(".log"));
+  return files.map((file) => readFileSync(join(home.base, file), "utf8")).join("\n");
+}
 
 /** Reads `answer` up to the first text the provider streamed, leaving the rest unread. */
 async function readToTheFirstText(answer: Response): Promise<void> {
@@ -497,13 +542,13 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
   ])("passes a request no route serves through without an x-api-key carrying %s", async (_form, keyOf) => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
     const { opencode } = await setUp(run);
-    const headers = { "content-type": "application/json", "x-api-key": keyOf(placeholderAuthorization()) };
+    const headers = { "x-api-key": keyOf(placeholderAuthorization()) };
 
-    const answer = await opencode.send("/messages/count_tokens", { method: "POST", headers, body: MESSAGES });
+    const answer = await opencode.send("/organizations/usage", { method: "GET", headers });
 
     expect(answer.status).toBe(200);
     expect(upstream.received).toHaveLength(1);
-    expect(upstream.received[0]?.url).toBe("/v1/messages/count_tokens");
+    expect(upstream.received[0]?.url).toBe("/v1/organizations/usage");
     expect(upstream.received[0]?.headers["x-api-key"]).toBeUndefined();
   }, RUN_BOUND);
 
@@ -533,5 +578,107 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     } finally {
       await compressing.close();
     }
+  }, RUN_BOUND);
+});
+
+describe("what the proxy sends upstream", () => {
+  it.each([
+    ["nothing", {}],
+    ["only sonnet", mapped({ sonnet: `alpha/${MODEL}` })],
+    ["only the default", mapped({ default: `alpha/${MODEL}` })],
+  ])("is no model once its provider is gone, with %s mapped", async (_what, settings) => {
+    const run = await started([proxyInstall(settings), providerInstall("alpha", "plain")]);
+    const { opencode } = await setUp(run);
+    const served = await messages(opencode, MESSAGES);
+
+    membership(run, "alpha").leave();
+
+    expect(await served.text()).toContain("served by alpha");
+    await expectEveryModelRefused(opencode, "the provider alpha is not running, so nothing serves");
+    await expectRefused(await messages(opencode, STREAMED_MESSAGES), "the provider alpha is not running");
+    expect(upstream.received).toHaveLength(0);
+  }, RUN_BOUND);
+
+  it("is no model of a provider that joined and left between two requests", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", { joinsLater: "yes" })]);
+    const { opencode } = await setUp(run);
+    const before = await messages(opencode, MESSAGES);
+
+    membership(run, "alpha").join();
+    membership(run, "alpha").leave();
+
+    expect(before.headers.get("x-upstream")).toBe("fake");
+    await expectEveryModelRefused(opencode, "is not running, so nothing serves");
+    expect(upstream.received).toHaveLength(1);
+  }, RUN_BOUND);
+
+  it("is no model of a provider that came and went before any project folder was set up", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+
+    membership(run, "alpha").leave();
+
+    const { opencode } = await setUp(run);
+    await expectEveryModelRefused(opencode, "is not running, so nothing serves");
+    expect(upstream.received).toHaveLength(0);
+  }, RUN_BOUND);
+
+  it("is no model mapped to a provider that was never installed, which the log says once", async () => {
+    const run = await started([proxyInstall(mapped({ sonnet: "alpha/m" }))]);
+    const { opencode } = await setUp(run);
+
+    await expectEveryModelRefused(opencode, "the provider alpha is not running, so nothing serves");
+    await run.host.stop();
+
+    expect(upstream.received).toHaveLength(0);
+    expect(loggedIn(run.home).split("no provider is running").length - 1).toBe(1);
+  }, RUN_BOUND);
+
+  it("is no model of a provider whose models are refused", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "models-refused")]);
+    const { opencode } = await setUp(run);
+
+    await expectEveryModelRefused(opencode, "a provider has not answered yet");
+    expect(upstream.received).toHaveLength(0);
+  }, RUN_BOUND);
+
+  it("is nothing while the stored map cannot be read", async () => {
+    const stored = (home: Home): void => {
+      const file = home.installs.find(({ id }) => id === "opencode-proxy")!.settings_file;
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ routing: { modelMap: { sonnet: { provider: "alpha", model: MODEL } } } }));
+    };
+    const { opencode } = await setUp(await started([proxyInstall()], stored));
+
+    await expectRefused(await messages(opencode, MESSAGES), "no request is routed");
+    await expectRefused(await posted(opencode, "/messages/count_tokens", MESSAGES), "no request is routed");
+    expect(upstream.received).toHaveLength(0);
+  }, RUN_BOUND);
+
+  it("is no prompt sent to another path, and a count of tokens is estimated here", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    const { opencode } = await setUp(run);
+    const refused = ["/messages/batches", "/complete", "/files"];
+
+    const count = await posted(opencode, "/messages/count_tokens?beta=true", MESSAGES);
+    for (const path of ["/messages/", "/%6dessages"]) expect(await (await posted(opencode, path, MESSAGES)).text(), path).toContain("served by alpha");
+    for (const path of refused) expect((await posted(opencode, path, MESSAGES)).status, path).toBe(400);
+    membership(run, "alpha").leave();
+    await expectRefused(await posted(opencode, "/messages/count_tokens", MESSAGES), "the provider alpha is not running");
+    for (const path of refused) expect((await posted(opencode, path, MESSAGES)).status, path).toBe(400);
+    await run.host.stop();
+
+    expect(count.status).toBe(200);
+    expect(((await count.json()) as { input_tokens: number }).input_tokens).toBeGreaterThan(8);
+    expect(loggedIn(run.home)).toContain(`the tokens of a request for ${MODEL} are estimated here`);
+    expect(upstream.received).toHaveLength(0);
+  }, RUN_BOUND);
+
+  it("is every path as it came in a session with no provider and nothing mapped", async () => {
+    const { opencode } = await setUp(await started([proxyInstall()]));
+    const paths = ["/messages", "/messages/count_tokens", "/messages/batches", "/complete"];
+
+    for (const path of paths) expect((await posted(opencode, path, MESSAGES)).headers.get("x-upstream"), path).toBe("fake");
+
+    expect(upstream.received.map(({ url, body }) => [url, body])).toEqual(paths.map((path) => [`/v1${path}`, MESSAGES]));
   }, RUN_BOUND);
 });

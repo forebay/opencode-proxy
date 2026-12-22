@@ -14,13 +14,17 @@ export interface Walker {
   readonly catalog: Catalog;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   readonly passThrough: () => Promise<void>;
+  readonly estimateTokens: () => Promise<void>;
 }
 
 export interface Walked {
   readonly ir?: Record<string, unknown>;
   readonly headers: readonly Pair[];
   readonly model: string | null;
+  /** Whether it goes upstream whatever the session holds, as only a request that carries no prompt may. */
   readonly passThrough: boolean;
+  /** A forebay_operation. */
+  readonly operation: number;
 }
 
 interface Exchange {
@@ -42,6 +46,7 @@ function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArg
     catalog: exchange.snapshot.catalog,
     model: exchange.request.model,
     pass_through: exchange.request.passThrough ? 1 : 0,
+    operation: exchange.request.operation,
     refreshed: exchange.refreshed ? 1 : 0,
     login_command: settings.loginCommand,
     settings_file: settings.settingsFile,
@@ -160,6 +165,9 @@ async function performed(exchange: Exchange, answer: StepAnswer): Promise<Report
   switch (answer.kind) {
     case step.FOREBAY_STEP_PASS_THROUGH:
       await exchange.walker.passThrough();
+      return undefined;
+    case step.FOREBAY_STEP_ESTIMATE_TOKENS:
+      await exchange.walker.estimateTokens();
       return undefined;
     case step.FOREBAY_STEP_CALL_PROVIDER:
       return called(exchange, answer);

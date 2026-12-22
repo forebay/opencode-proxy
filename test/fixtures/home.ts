@@ -20,8 +20,15 @@ export interface Install {
 /** Further variables a test sets while the home lives, given its base; one of the same name as a place wins. */
 export type Variables = (base: string) => Readonly<Record<string, string>>;
 
+interface PlacedInstall {
+  readonly id: string;
+  /** Its settings file in the application layer. */
+  readonly settings_file: string;
+}
+
 export interface Home {
   readonly base: string;
+  readonly installs: readonly PlacedInstall[];
   readonly runtime: string;
   /** The folder a run that claimed the loader writes its record in. */
   readonly processes: string;
@@ -33,6 +40,7 @@ export interface Home {
 
 interface LaidOutHome {
   readonly variables: readonly { readonly name: string; readonly value: string }[];
+  readonly installs: readonly PlacedInstall[];
   readonly processes: string;
 }
 
@@ -83,7 +91,7 @@ export async function homeWith(installs: readonly Install[], variables: Variable
       restore();
       scratch.remove();
     };
-    return { base, runtime: scratch.libraries.runtime!.binary, processes: laidOut.processes, environment, remove };
+    return { base, installs: laidOut.installs, runtime: scratch.libraries.runtime!.binary, processes: laidOut.processes, environment, remove };
   } catch (error) {
     scratch.remove();
     throw error;
