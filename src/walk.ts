@@ -70,7 +70,6 @@ async function cancelled(provider: Provider, token: bigint): Promise<void> {
   }
 }
 
-/** The provider's answer to the request, its call cancelled by its token as soon as the client goes. */
 /**
  * The request the provider is handed: the model the step chose and, when the client named no maximum, the model's
  * output limit the step answered, since a format such as Anthropic's requires one.
@@ -84,19 +83,12 @@ function requestFor(exchange: Exchange, answer: StepAnswer): Record<string, unkn
   return request;
 }
 
-async function handled(exchange: Exchange, provider: Provider, request: Record<string, unknown>): Promise<ProviderHandleAnswer> {
-  const { signal } = exchange.outlet;
-  const token = drawnToken();
-  const cancel = (): void => void cancelled(provider, token);
-  signal.addEventListener("abort", cancel, { once: true });
+/** The provider's answer to the request, or that it threw. */
+async function handled(exchange: Exchange, provider: Provider, request: Record<string, unknown>, token: bigint): Promise<ProviderHandleAnswer> {
   try {
-    const pending = provider.handle({ argument: { request, headers: exchange.request.headers, token } });
-    if (signal.aborted) cancel();
-    return await pending;
+    return await provider.handle({ argument: { request, headers: exchange.request.headers, token } });
   } catch (error) {
     return { kind: exchange.walker.enums.provider.forebay_provider_handle_kind.FOREBAY_PROVIDER_HANDLE_THROWN, message: messageOf(error) };
-  } finally {
-    signal.removeEventListener("abort", cancel);
   }
 }
 
@@ -109,10 +101,26 @@ function failureReport(failure: NonNullable<ProviderHandleAnswer["failure"]>, en
 /**
  * Calls the provider step named, one of the providers this walk handed `step`, and answers the report of how it went,
  * or undefined once the client went away.
+ * @implNote The call's token stays valid until its stream is released, and cancelling it makes a waiting `next` answer
+ * soon, so a client that went away is not waited out at the vendor's cost.
  */
 async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | undefined> {
   const provider = exchange.snapshot.byName.get(answer.provider!)!;
-  const served = await handled(exchange, provider, requestFor(exchange, answer));
+  const { signal } = exchange.outlet;
+  const token = drawnToken();
+  const cancel = (): void => void cancelled(provider, token);
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const pending = handled(exchange, provider, requestFor(exchange, answer), token);
+    if (signal.aborted) cancel();
+    return await reported(exchange, provider, await pending);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+/** Passes on what the provider answered and answers the report of it, or undefined once the client went away. */
+async function reported(exchange: Exchange, provider: Provider, served: ProviderHandleAnswer): Promise<Report | undefined> {
   const { enums } = exchange.walker;
   if (served.kind === enums.provider.forebay_provider_handle_kind.FOREBAY_PROVIDER_HANDLE_RESPONSE) {
     const body = await exchange.walker.anthropic.encode_response({ argument: { response: served.response } });

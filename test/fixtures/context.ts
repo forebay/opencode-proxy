@@ -1,4 +1,4 @@
-import type { RequestsEnded, HttpRequestEvent, ModelInfo, OpencodeContext, ProviderEditor, ProviderInfo, Registration, RequestKind } from "../../src/opencode.js";
+import type { SessionEvent, HttpRequestEvent, ModelInfo, OpencodeContext, ProviderEditor, ProviderInfo, Registration, RequestKind } from "../../src/opencode.js";
 
 type RequestHook = (event: HttpRequestEvent) => Promise<void>;
 
@@ -21,7 +21,7 @@ export interface Registered {
 export class FakeOpencode implements OpencodeContext {
   readonly #transforms = new Set<(editor: ProviderEditor) => void>();
   readonly #hooks = new Set<{ readonly providerID: string; readonly run: RequestHook }>();
-  readonly #listeners = new Set<(event: RequestsEnded) => void>();
+  readonly #listeners = new Set<(event: SessionEvent) => void>();
   #registry: readonly Registered[] = [];
 
   readonly provider = {
@@ -38,7 +38,7 @@ export class FakeOpencode implements OpencodeContext {
   };
 
   readonly event = {
-    subscribe: ({ types, signal }: { readonly types: readonly RequestsEnded["type"][]; readonly signal: AbortSignal }): AsyncIterable<RequestsEnded> => this.#events(types, signal),
+    subscribe: ({ types, signal }: { readonly types: readonly SessionEvent["type"][]; readonly signal: AbortSignal }): AsyncIterable<SessionEvent> => this.#events(types, signal),
   };
 
   /** How many transforms, hooks and event subscriptions stand. */
@@ -63,8 +63,8 @@ export class FakeOpencode implements OpencodeContext {
     return event.response;
   }
 
-  /** Tells the plugin that `sessionID`'s execution was interrupted `at` that time, or ended as `type` says. */
-  interrupt(sessionID: string, at: number, type: RequestsEnded["type"] = "session.execution.interrupted"): void {
+  /** Tells the plugin what happened to `sessionID` `at` that time. */
+  tell(type: SessionEvent["type"], at: number, sessionID = "ses_test"): void {
     for (const listener of this.#listeners) listener({ type, created: at, data: { sessionID } });
   }
 
@@ -74,10 +74,10 @@ export class FakeOpencode implements OpencodeContext {
     this.#registry = added;
   }
 
-  async *#events(types: readonly RequestsEnded["type"][], signal: AbortSignal): AsyncGenerator<RequestsEnded> {
-    const waiting: RequestsEnded[] = [];
+  async *#events(types: readonly SessionEvent["type"][], signal: AbortSignal): AsyncGenerator<SessionEvent> {
+    const waiting: SessionEvent[] = [];
     let wake = (): void => undefined;
-    const listener = (event: RequestsEnded): void => {
+    const listener = (event: SessionEvent): void => {
       if (!types.includes(event.type)) return;
       waiting.push(event);
       wake();

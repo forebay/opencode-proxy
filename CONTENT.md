@@ -22,7 +22,13 @@ names a service id, never proxy code.
 `@opencode/ai/providers/anthropic-compatible`, which is OpenCode's own client for the Anthropic wire, the catalog's
 models with their context and output limits, and as its key the placeholder authorization, without which the client
 refuses to run. Each model is declared unable to take what only Anthropic's own API takes (system messages and effort in
-the middle of a conversation, a thinking block binding), since OpenCode otherwise decides that by the model's id.
+the middle of a conversation, a thinking block binding), since OpenCode otherwise decides that by the model's id. A
+model takes text alone, since the catalog does not say which takes images, and a Claude model names its family, by which
+OpenCode finds the small model for a title.
+
+OpenCode unloads and loads every plugin after one that changed, so an unload ends no request: it takes the registrations
+back and answers `finished`, which settles once none of the requests runs any more, and until then the entry keeps the
+host.
 
 Every request a session makes to that provider (`primary`, `compaction`, `title` and `generate`) reaches the
 `http.request` hook, which sets the event's `response`, so OpenCode never opens a connection. OpenCode's
@@ -37,17 +43,18 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
 - `src/plugin.ts`: activation; opens the catalog and registers `opencode-proxy:opencode-plugin`.
 - `src/setup.ts`: `setup`, writing C's model entries as OpenCode's models and answering each request of the hook.
 - `src/opencode.ts`: the part of OpenCode's plugin context the proxy uses, so nothing of OpenCode's is imported.
-- `src/running-requests.ts`: the requests being answered, each ended when its project folder unloads or OpenCode tells
-  that its session was interrupted, failed or waits to ask again (OpenCode waits 5 minutes for a reply's head and tries
-  3 more times). The hook hands over no abort signal, and only once the reply's head went back does OpenCode cancel the
-  stream itself. A title or a `generate` is not ended, since it runs beside the execution.
+- `src/running-requests.ts`: the requests being answered in every project folder, each ended when OpenCode tells that its
+  session was interrupted, failed or waits to ask again (OpenCode waits 5 minutes for a reply's head and tries 3 more
+  times). The hook hands over no abort signal, and only once the reply's head went back does OpenCode cancel the stream
+  itself. What runs beside the execution is not ended: a title, a `generate`, and a compaction OpenCode computes ahead
+  of need, which it announces with no `session.compaction.started`.
 - `src/fetch.ts`: one request: `anthropic.route_request`; the model routes are answered from the catalog's entries
   and `anthropic.model_listing` or `model_lookup`, a messages body is decoded by `anthropic.decode_request`, and every
   other request is walked as a pass-through. No arrival is asked, since no request crossed a socket.
 - `src/walk.ts`: the loop, `routing.step` until it answers done, performing each step and reporting how it went;
   exhaustion is answered by `anthropic.rate_limit_reply`, never by the upstream's own 429. Each provider call carries
-  a random token, and the provider's `cancel` is called with it when OpenCode cancels the request before `handle`
-  answered.
+  a random token, and the provider's `cancel` is called with it when OpenCode gives the request up, until the call's
+  stream is released: it makes a waiting `next` answer soon, so the vendor's request ends with OpenCode's.
 - `src/relay.ts`: a provider's stream through `anthropic.stream_encode`, one encoder per provider, and the error event
   C names when it fails after bytes went out; the stream is freed through the provider's `release_stream` when it
   offers one, OpenCode cancelling the request included.
@@ -83,15 +90,16 @@ out by `runtime_testing` through runtime's own writers, so its layout has one ow
 - `test/takeover.test.ts` runs a bare plugin, with nothing of ours in it, inside the real OpenCode: its `http.request`
   hook answers the request and a local server at the provider's base URL counts none.
 - `test/opencode.test.ts` writes the in-process entry into an isolated OpenCode home and runs `opencode models` and
-  `opencode run` against the test provider, one OpenCode after another, two at once, and one interrupted before and one
-  after its reply began. It has every kind of request OpenCode sends decoded, and a run whose accounts are all limited
-  end at once with the reset time. It asserts no OpenCode process left, no JavaScript listen after the entry loaded, the
-  pinned koffi loaded, no `auth.json` or OpenCode config file, and nothing of the run under the real home's OpenCode and
-  Bun folders.
+  `opencode run` against the test provider: one OpenCode after another, two at once, interrupted before and after its
+  reply began, and with the entry loaded again meanwhile. It has every kind of request OpenCode sends decoded, and a run
+  whose accounts are all limited end at once with the reset time. It asserts no OpenCode process left, no JavaScript
+  listen after the entry loaded, the pinned koffi loaded, no `auth.json` or OpenCode config file, and nothing of the run
+  under the real home's OpenCode and Bun folders.
 - `test/opencode-version.json` pins the oldest OpenCode supported, which every system tests, and the newest, which Linux
-  tests as well. Vitest's global setup installs them once into `node_modules/.cache/opencode`, which needs the network.
-- Every OpenCode run is `--standalone`, since otherwise it joins or starts the user's shared server on its fixed port,
-  and reaches nothing but this machine: every other address goes to a proxy that is not there.
+  tests as well. A test file that runs OpenCode installs this system's package of each into
+  `node_modules/.cache/opencode` once, which needs the network; the others need none.
+- Every OpenCode run is `--standalone`, since otherwise it joins or starts the user's shared server on its fixed port.
+  Only what needs a server that lives on starts one, on a free port and not on Windows. A run reaches nothing but this machine: every other address goes to a proxy that is not there.
 
 The siblings are pinned in `repo.json` under `siblings/`, each nested one at the path its parent's build reads:
 `typescript` with its `core`, `standard` and `conformance`, `forebay-library` with its `library`, `core`, `standard`

@@ -22,7 +22,11 @@ interface Stream {
   readonly hangMilliseconds: number;
   /** An endless stream repeats its last event after each wait, so only a release ends it. */
   readonly endless: boolean;
+  /** How long each `next` waits before the event it answers. */
+  readonly pace?: number;
   reading: boolean;
+  /** Settles once `cancel` named the call the stream answers, which makes a waiting `next` fail. */
+  cancelled?: Promise<void>;
 }
 
 /** What the test reads of the provider through the service it registers. */
@@ -54,6 +58,7 @@ const END = 2;
 const STREAM_FAILED = 3;
 const THROWN = 4;
 const HANG_HANDLE_BOUND = 10_000;
+const LATE_HANDLE = 5_000;
 const TOOL_CALL = "toolu_test";
 
 async function optionalText(config: Config, key: string): Promise<string | undefined> {
@@ -80,6 +85,13 @@ function streamed(model: string, text: string): object[] {
     { kind: 8, stop_reason: "end_turn" },
     { kind: 9 },
   ];
+}
+
+/** A reply of ten words, whose last tells that it came whole. */
+function paced(model: string): object[] {
+  const [start, block, , ...end] = streamed(model, "");
+  const words = [..."123456789".split(""), "whole"].map((word) => ({ kind: 3, index: 0, text: `${word} ` }));
+  return [start!, block!, ...words, ...end];
 }
 
 function stream(events: object[], failure: string | undefined, hangMilliseconds = 0, endless = false): object {
@@ -122,6 +134,9 @@ function handled(mode: string, name: string, request: { model: string; stream?: 
   if (mode === "stream") return stream(streamed(request.model, `streamed by ${name}`), undefined);
   if (mode === "stream-fails-first") return stream([], `${name} broke before its first event`);
   if (mode === "hang") return stream(streamed(request.model, "first").slice(0, 3), undefined, 500);
+  if (mode === "paced") return { kind: STREAM, stream: { events: paced(request.model), failure: undefined, hangMilliseconds: 0, endless: false, pace: 500, reading: false } satisfies Stream };
+  if (mode === "silent") return stream(streamed(request.model, "first").slice(0, 3), undefined, HANG_HANDLE_BOUND);
+  if (mode === "mute") return stream([], undefined, HANG_HANDLE_BOUND);
   if (mode === "endless") return stream(streamed(request.model, "again ").slice(0, 3), undefined, 200, true);
   return stream(streamed(request.model, "partial").slice(0, 3), `${name} broke mid stream`);
 }
@@ -147,11 +162,13 @@ function cancelledCall(running: Map<bigint, () => void>, token: bigint): Promise
 /** @implNote A hanging stream's last `next` settles on its own after its wait, as a provider bounds its upstream wait. */
 async function next(input: { stream: Stream }): Promise<object> {
   const { stream } = input;
+  if (stream.pace !== undefined) await waited(stream.pace);
   const event = stream.endless && stream.events.length === 1 ? undefined : stream.events.shift();
   if (event !== undefined) return { kind: EVENT, event };
   stream.reading = true;
-  await waited(stream.hangMilliseconds);
+  const ended = await Promise.race([waited(stream.hangMilliseconds).then(() => false), (stream.cancelled ?? new Promise<never>(() => undefined)).then(() => true)]);
   stream.reading = false;
+  if (ended) return { kind: STREAM_FAILED, failure: "cancelled" };
   if (stream.endless) return { kind: EVENT, event: stream.events[0] };
   return stream.failure === undefined ? { kind: END } : { kind: STREAM_FAILED, failure: stream.failure };
 }
@@ -178,6 +195,7 @@ export default {
     /** The file OpenCode is made to read by its own tool before the provider answers with text. */
     const reads = await optionalText(config, "reads");
     const running = new Map<bigint, () => void>();
+    const tokens = new WeakMap<Stream, bigint>();
     let asks = 0;
     context.services.register(context.service(`${name}:probe`), probe);
     if (activateDelay > 0) await waited(activateDelay);
@@ -201,7 +219,18 @@ export default {
         if (requests !== undefined) appendFileSync(requests, `${jsonOf(request)}\n`);
         if (reads !== undefined && request.has_tools === 1 && !jsonOf(request.messages).includes(TOOL_CALL)) return stream(toolCall(request.model, reads), undefined);
         if (mode === "hang-handle") return cancelledCall(running, token);
-        return handled(mode, name, request);
+        if (mode === "late-handle") {
+          await waited(LATE_HANDLE);
+          return handled("as-asked", name, request);
+        }
+        const answer = handled(mode, name, request);
+        if ("stream" in answer) {
+          const cancelled = Promise.withResolvers<void>();
+          running.set(token, cancelled.resolve);
+          tokens.set(answer.stream as Stream, token);
+          (answer.stream as Stream).cancelled = cancelled.promise;
+        }
+        return answer;
       },
       async cancel(input: { argument: { token: bigint } }) {
         const { token } = input.argument;
@@ -214,6 +243,7 @@ export default {
       },
       next,
       release_stream(input: { stream: Stream }) {
+        running.delete(tokens.get(input.stream)!);
         probe.released += 1;
         recorded("released");
         if (input.stream.reading) probe.releasedWhileReading += 1;

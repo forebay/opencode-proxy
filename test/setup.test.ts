@@ -74,7 +74,7 @@ async function started(installs: readonly Install[]): Promise<Running> {
 
 interface Folder {
   readonly opencode: FakeOpencode;
-  readonly unload: () => Promise<void>;
+  readonly unload: Awaited<ReturnType<OpencodePlugin>>;
 }
 
 /** The proxy set up in one project folder of an OpenCode, as its entry does it. */
@@ -128,6 +128,13 @@ afterEach(async () => {
   expect(records).toEqual([]);
 });
 
+/** Reads `answer` up to the first text the provider streamed, leaving the rest unread. */
+async function readToTheFirstText(answer: Response): Promise<void> {
+  const reader = answer.body!.getReader();
+  let text = "";
+  while (!text.includes("first")) text += Buffer.from((await reader.read()).value!).toString();
+}
+
 describe("opencode-proxy's setup under the host program, over runtime in a temporary home", () => {
   it("adds the provider with the catalog's models and their limits, handing OpenCode only the placeholder as a key", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
@@ -152,6 +159,20 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     const { opencode } = await setUp(run);
 
     expect(opencode.registered().models[0]!.compatibility).toEqual({ supportsSystemUpdates: false, supportsEffortUpdates: false, supportsThinkingBlockBinding: false });
+  }, RUN_BOUND);
+
+  it.each([
+    ["claude-haiku-4-5", "claude-haiku"],
+    ["claude-3-5-sonnet-latest", "claude-sonnet"],
+    ["gpt-opus", undefined],
+  ])("declares %s to be of the family %s, and to take text alone, since no catalog says it takes images", async (model, family) => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", { model })]);
+
+    const { opencode } = await setUp(run);
+
+    const [registered] = opencode.registered().models;
+    expect(registered!.family).toBe(family);
+    expect(registered!.capabilities.input).toEqual(["text"]);
   }, RUN_BOUND);
 
   it("lists a model a provider gained after the setup, in each project folder still loaded", async () => {
@@ -252,6 +273,84 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     expect(probe()?.releasedWhileReading).toBe(0);
   }, RUN_BOUND);
 
+  it("unloads at once while a reply runs, and streams it to its end before it says it finished", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "hang")]);
+    const first = await setUp(run);
+    const answer = await messages(first.opencode, STREAMED_MESSAGES);
+    const released = (): number | undefined => run.host.service<{ released: number }>("alpha", "alpha:probe")?.released;
+
+    const { finished } = await first.unload();
+    expect(released()).toBe(0);
+    await setUp(run);
+
+    expect(await answer.text()).toContain('"text":"first"');
+    await finished;
+    expect(released()).toBe(1);
+  }, RUN_BOUND);
+
+  it("ends a request begun before a reload once OpenCode interrupts its session after it", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "hang-handle")]);
+    const first = await setUp(run);
+    const answer = messages(first.opencode, MESSAGES);
+    answer.catch(() => undefined);
+    await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(1);
+
+    await first.unload();
+    const { opencode } = await setUp(run);
+    opencode.tell("session.execution.interrupted", Date.now());
+
+    await expect(answer).rejects.toMatchObject({ name: "AbortError" });
+  }, RUN_BOUND);
+
+  it("says nothing is left to finish when it unloads with no request running", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "as-asked")]);
+    const { opencode, unload } = await setUp(run);
+    await (await messages(opencode, STREAMED_MESSAGES)).text();
+
+    await expect.poll(() => tokensOf(run, "alpha")?.handled.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect((await unload()).finished).toBeUndefined();
+  }, RUN_BOUND);
+
+  it.each([
+    ["an interrupt of the execution", "session.execution.interrupted"],
+    ["its own failure", "session.compaction.failed"],
+  ] as const)("ends a compaction OpenCode announced with %s", async (_what, type) => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "hang-handle")]);
+    const { opencode } = await setUp(run);
+    opencode.tell("session.compaction.started", Date.now());
+
+    const answer = messages(opencode, MESSAGES, { kind: "compaction" });
+    await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(1);
+    opencode.tell(type, Date.now());
+
+    await expect(answer).rejects.toMatchObject({ name: "AbortError" });
+  }, RUN_BOUND);
+
+  it("leaves a compaction OpenCode computes in the background, before and after one it announced", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "hang-handle")]);
+    const { opencode, unload } = await setUp(run);
+    const compacted = (): Promise<PromiseSettledResult<Response>[]> => Promise.allSettled([messages(opencode, MESSAGES, { kind: "compaction" })]);
+    const handled = (count: number): Promise<void> => expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(count);
+    const before = compacted();
+    await handled(1);
+    opencode.tell("session.retry.scheduled", Date.now());
+    const announcedAt = Date.now() + 1;
+    await expect.poll(() => Date.now()).toBeGreaterThan(announcedAt);
+    opencode.tell("session.compaction.started", announcedAt);
+    const announced = compacted();
+    await handled(2);
+    opencode.tell("session.execution.interrupted", Date.now());
+    const after = compacted();
+    await handled(3);
+    opencode.tell("session.execution.interrupted", Date.now());
+
+    await (await unload()).finished;
+
+    expect((await Promise.all([before, announced, after])).flat().map(({ status }) => status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
+    expect(tokensOf(run, "alpha")?.cancelled).toEqual([tokensOf(run, "alpha")?.handled[1]]);
+  }, RUN_BOUND);
+
   it.each([
     ["interrupts the session", "session.execution.interrupted"],
     ["gave up waiting and asks again", "session.retry.scheduled"],
@@ -262,10 +361,31 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
 
     const answer = messages(opencode, MESSAGES);
     await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(1);
-    opencode.interrupt("ses_test", Date.now(), type);
+    opencode.tell(type, Date.now());
 
     await expect(answer).rejects.toMatchObject({ name: "AbortError" });
     await expect.poll(() => tokensOf(run, "alpha")?.cancelled.length, { timeout: 5_000 }).toBe(1);
+    expect(tokensOf(run, "alpha")?.cancelled).toEqual(tokensOf(run, "alpha")?.handled);
+  }, RUN_BOUND);
+
+  it.each([
+    ["before its first event", "mute"],
+    ["while it waits for the next event", "silent"],
+    ["between two events OpenCode has not read", "stream"],
+  ])("cancels a provider's stream %s once OpenCode interrupts, and releases it without waiting it out", async (_when, mode) => {
+    const run = await started([proxyInstall(), providerInstall("alpha", mode)]);
+    const { opencode } = await setUp(run);
+    const answer = messages(opencode, STREAMED_MESSAGES);
+    answer.catch(() => undefined);
+    await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(1);
+    if (mode !== "mute") await answer;
+    if (mode === "silent") await readToTheFirstText(await answer);
+
+    opencode.tell("session.execution.interrupted", Date.now());
+
+    const probe = (): { released: number; releasedWhileReading: number } | undefined => run.host.service("alpha", "alpha:probe");
+    await expect.poll(() => probe()?.released, { timeout: 5_000 }).toBe(1);
+    expect(probe()?.releasedWhileReading).toBe(0);
     expect(tokensOf(run, "alpha")?.cancelled).toEqual(tokensOf(run, "alpha")?.handled);
   }, RUN_BOUND);
 
@@ -281,14 +401,14 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     const ended = messages(opencode, MESSAGES, { sessionID: "ses_ended" });
     await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(4);
 
-    opencode.interrupt("ses_test", interruptedAt);
-    opencode.interrupt("ses_ended", Date.now());
+    opencode.tell("session.execution.interrupted", interruptedAt);
+    opencode.tell("session.execution.interrupted", Date.now(), "ses_ended");
 
     await expect(ended).rejects.toMatchObject({ name: "AbortError" });
     await expect.poll(() => tokensOf(run, "alpha")?.cancelled.length, { timeout: 5_000 }).toBe(1);
-    await unload();
-    expect((await settled).map((each) => each.status)).toEqual(["rejected", "rejected", "rejected"]);
-    await expect.poll(() => tokensOf(run, "alpha")?.cancelled.length, { timeout: 5_000 }).toBe(4);
+    await (await unload()).finished;
+    expect((await settled).map((each) => each.status)).toEqual(["fulfilled", "fulfilled", "fulfilled"]);
+    expect(tokensOf(run, "alpha")?.cancelled).toHaveLength(1);
   }, RUN_BOUND);
 
   it("hands each call to a provider a token of its own", async () => {

@@ -14,9 +14,15 @@ export interface HttpRequestEvent {
   response?: Response;
 }
 
-/** Told when a Session was interrupted, failed, or waits to ask again, so no request of its execution is awaited. */
-export interface RequestsEnded {
-  readonly type: "session.execution.interrupted" | "session.execution.failed" | "session.retry.scheduled";
+/** What happened to a Session: its execution or the compaction it announced began, ended, or waits to ask again. */
+export interface SessionEvent {
+  readonly type:
+    | "session.execution.interrupted"
+    | "session.execution.failed"
+    | "session.retry.scheduled"
+    | "session.compaction.started"
+    | "session.compaction.ended"
+    | "session.compaction.failed";
   /** When it happened, in milliseconds since the epoch. */
   readonly created: number;
   readonly data: { readonly sessionID: string };
@@ -37,6 +43,8 @@ export interface ModelInfo {
   readonly modelID: string;
   readonly providerID: string;
   readonly name: string;
+  /** What OpenCode picks the small model for a title by. */
+  readonly family?: string;
   readonly capabilities: { readonly tools: boolean; readonly input: readonly string[]; readonly output: readonly string[] };
   readonly compatibility: Readonly<Record<string, boolean>>;
   readonly variants: readonly never[];
@@ -63,6 +71,6 @@ export interface OpencodeContext {
     hook(name: "http.request", callback: (event: HttpRequestEvent) => Promise<void>, options: { readonly providerID: string }): Promise<Registration>;
   };
   readonly event: {
-    subscribe(options: { readonly types: readonly RequestsEnded["type"][]; readonly signal: AbortSignal }): AsyncIterable<RequestsEnded>;
+    subscribe(options: { readonly types: readonly SessionEvent["type"][]; readonly signal: AbortSignal }): AsyncIterable<SessionEvent>;
   };
 }

@@ -1,7 +1,7 @@
 import { messageOf } from "./error-message.js";
 import { answered, type Proxy } from "./fetch.js";
 import type { ModelInfo, OpencodeContext } from "./opencode.js";
-import { RunningRequests } from "./running-requests.js";
+import { HEARD_EVENTS, RunningRequests } from "./running-requests.js";
 import type { CatalogModel } from "./services.js";
 
 /** OpenCode's own client for a host that speaks the wire `anthropic` decodes. */
@@ -13,16 +13,37 @@ const ANTHROPIC_CLIENT = "@opencode/ai/providers/anthropic-compatible";
  */
 const ANTHROPIC_ONLY = { supportsSystemUpdates: false, supportsEffortUpdates: false, supportsThinkingBlockBinding: false };
 
-/** A plugin's `setup`: OpenCode calls it once per project folder, and what it answers when that folder unloads. */
-export type OpencodePlugin = (context: OpencodeContext) => Promise<() => Promise<void>>;
+/** Settles `finished` once no request that ran at the unload runs any more; it is missing when none ran. */
+export interface Unloaded {
+  readonly finished?: Promise<void>;
+}
+
+/**
+ * A plugin's `setup`: OpenCode calls it once per project folder, and what it answers when that folder unloads.
+ * @implNote OpenCode unloads every plugin after one that changed and loads it again, so an unload ends no request; who
+ * holds the host keeps it until `finished`.
+ */
+export interface OpencodePlugin {
+  (context: OpencodeContext): Promise<() => Promise<Unloaded>>;
+  /** The provider the setup adds, so its loader can tell a missing model of this provider from another's. */
+  readonly providerID: string;
+}
+
+/** The family an Anthropic model id names, which OpenCode finds the small model for a title by. */
+function familyOf(id: string): string | undefined {
+  const tier = /^claude-(?:.+-)?(fable|opus|sonnet|haiku)(?:-|$)/.exec(id)?.[1];
+  return tier === undefined ? undefined : `claude-${tier}`;
+}
 
 function modelOf(entry: CatalogModel, providerID: string): ModelInfo {
+  const family = familyOf(entry.id);
   return {
     id: entry.id,
     modelID: entry.id,
     providerID,
     name: entry.name!,
-    capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+    ...(family === undefined ? {} : { family }),
+    capabilities: { tools: true, input: ["text"], output: ["text"] },
     compatibility: ANTHROPIC_ONLY,
     variants: [],
     time: { released: 0 },
@@ -33,13 +54,10 @@ function modelOf(entry: CatalogModel, providerID: string): ModelInfo {
   };
 }
 
-/** What OpenCode tells once it stopped waiting for a Session's requests. */
-const ENDINGS = ["session.execution.interrupted", "session.execution.failed", "session.retry.scheduled"] as const;
-
 /** Ends the requests OpenCode stopped waiting for, until `signal` aborts. */
 async function heardEndings(proxy: Proxy, context: OpencodeContext, running: RunningRequests, signal: AbortSignal): Promise<void> {
   try {
-    for await (const event of context.event.subscribe({ types: ENDINGS, signal })) running.ended(event);
+    for await (const event of context.event.subscribe({ types: HEARD_EVENTS, signal })) running.heard(event);
   } catch (error) {
     if (!signal.aborted) proxy.warn(`a request OpenCode gave up may now run on: OpenCode's events ended: ${messageOf(error)}`);
   }
@@ -54,9 +72,9 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
   const { providerId, providerName, baseURL } = proxy.settings.opencode;
   const providerID = String(providerId);
   const info = { id: providerID, name: String(providerName), activation: "enabled", package: ANTHROPIC_CLIENT, settings: { baseURL, apiKey: proxy.settings.placeholderAuthorization } } as const;
-  return async (context) => {
+  const running = new RunningRequests();
+  const setup = async (context: OpencodeContext): Promise<() => Promise<Unloaded>> => {
     await proxy.catalog.current();
-    const running = new RunningRequests();
     const unloaded = new AbortController();
     const provider = await context.provider.transform((editor) => editor.add({ info, models: proxy.catalog.entries.map((entry) => modelOf(entry, providerID)) }));
     const stopListening = proxy.catalog.onChange(() => {
@@ -75,7 +93,9 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
       stopListening();
       await requests.dispose();
       await provider.dispose();
-      running.endAll();
+      const finished = running.settled();
+      return finished === undefined ? {} : { finished };
     };
   };
+  return Object.assign(setup, { providerID });
 }

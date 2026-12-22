@@ -238,7 +238,8 @@ export interface ProviderNextAnswer {
 /**
  * The `forebay.provider` contract as a provided implementation offers it, in the binding's shapes; `release_stream`
  * is a release, which an implementation may leave out, and which the consumer calls whenever it is offered. `cancel`
- * ends the call whose `handle` argument carried the same `token`.
+ * ends the call whose `handle` argument carried the same `token`, until the stream it answered is released, and makes a
+ * `next` waiting on that stream answer a failure soon.
  */
 export interface Provider {
   models(input: Record<string, never>): Promise<{ provider: CatalogProvider }>;
