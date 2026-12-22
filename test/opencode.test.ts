@@ -184,7 +184,7 @@ function expectListed(listed: Ran): void {
 }
 
 beforeAll(async () => {
-  installedOpencode();
+  await installedOpencode();
   realBefore = await realOpencodeFiles(REAL_HOME);
   root = scratchHome({ prefix: "ocp-opencode-", libraries: {}, environment: () => ({}), files: () => [] });
   hostBundle = await bundledHost(join(root.base, "weivel"));

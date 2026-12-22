@@ -1,4 +1,4 @@
-import { execFileSync, execSync, spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
@@ -39,13 +39,22 @@ export function opencodeBinary(version: string): string {
   return join(INSTALLS, version, "node_modules", dirname(PINS.package), platformPackage(), "bin", process.platform === "win32" ? "opencode.exe" : "opencode");
 }
 
+function installed(command: string, directory: string, env: NodeJS.ProcessEnv): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, { cwd: directory, env, stdio: "ignore", shell: true });
+    child.once("error", reject);
+    child.once("close", (code) => (code === 0 ? resolve() : reject(new Error(`${command} answered ${code}`))));
+  });
+}
+
 /**
  * Installs `version` of OpenCode under the repository's `node_modules`, once.
  * @implNote Only this system's package: OpenCode's own names every C library's as an optional dependency, over 1 GB on
  * Linux. npm's cache is moved beside it, so the install writes nothing in the real home. The install becomes visible by
- * a rename, so one that was cut off is never taken for whole.
+ * a rename, so one that was cut off is never taken for whole. It does not block: a slow download would keep the test
+ * worker from answering vitest, which then fails a green run.
  */
-function installOpencode(version: string): void {
+async function installOpencode(version: string): Promise<void> {
   if (existsSync(opencodeBinary(version))) return;
   mkdirSync(INSTALLS, { recursive: true });
   const partial = mkdtempSync(join(INSTALLS, "partial-"));
@@ -53,7 +62,7 @@ function installOpencode(version: string): void {
     writeFileSync(join(partial, "package.json"), JSON.stringify({ private: true }));
     const env = withVariables(process.env, { npm_config_cache: join(INSTALLS, "npm-cache"), npm_config_update_notifier: "false" });
     const named = `${dirname(PINS.package)}/${platformPackage()}@${version}`;
-    execSync(`npm install --ignore-scripts --no-audit --no-fund ${JSON.stringify(named)}`, { cwd: partial, env, stdio: "ignore" });
+    await installed(`npm install --ignore-scripts --no-audit --no-fund ${JSON.stringify(named)}`, partial, env);
     rmSync(join(INSTALLS, version), { recursive: true, force: true });
     renameSync(partial, join(INSTALLS, version));
   } finally {
@@ -63,8 +72,8 @@ function installOpencode(version: string): void {
 }
 
 /** Installs every OpenCode version this system tests, which a test file that runs one calls first. */
-export function installedOpencode(): void {
-  OPENCODE_VERSIONS.forEach(installOpencode);
+export async function installedOpencode(): Promise<void> {
+  for (const version of OPENCODE_VERSIONS) await installOpencode(version);
 }
 
 export interface Ran {
@@ -102,6 +111,8 @@ export function ranOpencode(binary: string, parameters: readonly string[], direc
 export interface OpencodeServer {
   run(parameters: readonly string[], directory: string, bound: number): Promise<Ran>;
   stop(): Promise<void>;
+  /** Ends the server as a crash does, with no word to its plugins. */
+  kill(): Promise<void>;
 }
 
 /**
@@ -126,6 +137,10 @@ export async function startedServer(binary: string, directory: string, env: Node
     run: (parameters, directory, bound) => ran(binary, ["--server", url, ...parameters], directory, secured, bound),
     stop: () => {
       server.kill();
+      return ended;
+    },
+    kill: () => {
+      server.kill("SIGKILL");
       return ended;
     },
   };
