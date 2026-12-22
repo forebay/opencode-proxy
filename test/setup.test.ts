@@ -738,6 +738,18 @@ describe("what the proxy sends upstream", () => {
     expect(upstream.received).toHaveLength(0);
   }, RUN_BOUND);
 
+  it("is told to the loader's entry as a session that sends prompts there, which only one with no provider and nothing mapped is", async () => {
+    const isBare = (run: Running): Promise<boolean> => run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare();
+    const left = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    membership(left, "alpha").leave();
+
+    expect(await isBare(await started([proxyInstall()]))).toBe(true);
+    expect(await isBare(left)).toBe(false);
+    expect(await isBare(await started([proxyInstall(mapped({ sonnet: "alpha/m" }))]))).toBe(false);
+    expect(await isBare(await started([proxyInstall(), providerInstall("alpha", "models-refused")]))).toBe(false);
+    expect(upstream.received).toHaveLength(0);
+  }, RUN_BOUND);
+
   it("is every path as it came in a session with no provider and nothing mapped", async () => {
     const { opencode } = await setUp(await started([proxyInstall()]));
     const paths = ["/messages", "/messages/count_tokens", "/messages/batches", "/complete"];
