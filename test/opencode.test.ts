@@ -5,6 +5,7 @@ import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { bundled, homeWith, HOST_ID, LANGUAGE, processRecords, REPOSITORY, type Home, type Install } from "./fixtures/home.js";
 import { isolatedEnvironment, madeFolders, OPENCODE_VERSIONS, opencodeBinary, processesOf, ranOpencode, withoutCredentials, withVariables, type Ran } from "./fixtures/opencode-cli.js";
+import { interrupterSource } from "./fixtures/interrupter.js";
 import { bundledHost, entrySource, pinnedKoffi } from "./fixtures/opencode.js";
 import { leakedFiles, realOpencodeFiles } from "./fixtures/real-home.js";
 
@@ -104,28 +105,6 @@ async function listedModels(version: string, within: Scratch): Promise<Ran> {
     const listed = await opencode(version, within, ["models"]);
     if (listed.stdout.includes(MODEL_REFERENCE) || Date.now() > until) return listed;
   }
-}
-
-/**
- * An OpenCode plugin that interrupts the session it sees running once `record` holds a call to the provider and, when
- * `head` is set, the reply's first text reached OpenCode.
- */
-function interrupterSource(record: string, head: boolean): string {
-  return `import { existsSync, readFileSync } from "node:fs";
-const called = () => existsSync(${JSON.stringify(record)}) && readFileSync(${JSON.stringify(record)}, "utf8").includes("handled");
-export default {
-  id: "interrupter",
-  setup(ctx) {
-    void (async () => {
-      for await (const event of ctx.event.subscribe({ types: [${head ? '"session.text.delta"' : '"session.execution.started"'}] })) {
-        while (!called()) await new Promise((resolve) => setTimeout(resolve, 50));
-        await ctx.session.interrupt({ sessionID: event.data.sessionID });
-        return;
-      }
-    })();
-  },
-};
-`;
 }
 
 /** What the provider recorded of a run whose session was interrupted, before the reply's head or after it. */
