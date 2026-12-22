@@ -41,6 +41,16 @@ with the reason, which would otherwise go on to `upstream`.
 **Limit:** a request OpenCode makes outside a session (`ctx.experimental.generate`, which only another plugin calls)
 runs no hook, so it goes to the provider's base URL, which no server answers, and fails.
 
+**What a loader's entry works around, since OpenCode 2 offers a plugin of its server nothing better:**
+
+- OpenCode loads plugins one after another and holds every prompt until all are loaded, so the entry starts the host
+  beside it and holds back, in the `prompt` hook, only a prompt for a model OpenCode does not list yet.
+- It has no message such a plugin could show, only a terminal's plugin has, and tells a hook's error as a bare status
+  500. The entry lists a model that is asked for and missing, and answers it with the reason as the request's error.
+- `opencode models` on a private server asks once and at once, so it lists a provider's models only when they are there
+  by then; a server that lives on lists them as soon as the host is up.
+- A server killed with its command, as a private one is on Windows, runs no plugin's cleanup.
+
 ## Structure
 
 - `src/plugin.ts`: activation; opens the catalog and registers `opencode-proxy:opencode-plugin`.
@@ -49,8 +59,8 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
 - `src/running-requests.ts`: the requests being answered in every project folder, each ended when OpenCode tells that
   its session was interrupted, failed or waits to ask again (OpenCode waits 5 minutes for a reply's head and tries 3
   more times). The hook hands over no abort signal, and only once the reply's head went back does OpenCode cancel the
-  stream itself. What runs beside the execution is not ended: a title, a `generate`, and a compaction OpenCode computes ahead
-  of need, which it announces with no `session.compaction.started`.
+  stream itself. What runs beside the execution is not ended: a title, a `generate`, and a compaction OpenCode computes
+  ahead of need, which it announces with no `session.compaction.started`.
 - `src/fetch.ts`: one request: `anthropic.route_request`; the model routes are answered from the catalog's entries
   and `anthropic.model_listing` or `model_lookup`, a messages body is decoded by `anthropic.decode_request`, and every
   other request is walked as a pass-through. No arrival is asked, since no request crossed a socket.
