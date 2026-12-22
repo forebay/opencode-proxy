@@ -1,7 +1,7 @@
 import type { Catalog, Snapshot } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import { Relay } from "./relay.js";
-import type { Anthropic, Enums, Handle, LogLine, Pair, Provider, ProviderHandleAnswer, Report, Routing, StepAnswer, StepArgument } from "./services.js";
+import type { Anthropic, CatalogModel, Enums, Handle, LogLine, Pair, Provider, ProviderHandleAnswer, Report, Routing, StepAnswer, StepArgument } from "./services.js";
 import type { ProxySettings } from "./settings.js";
 import type { Outlet } from "./outlet.js";
 import { zoneAt } from "./zone.js";
@@ -25,6 +25,8 @@ export interface Walked {
   readonly passThrough: boolean;
   /** A forebay_operation. */
   readonly operation: number;
+  /** The proxy's own answer over the models listed now, for a request it answers itself. */
+  readonly answerHere?: (entries: readonly CatalogModel[]) => Promise<void>;
 }
 
 interface Exchange {
@@ -156,7 +158,7 @@ async function replied(exchange: Exchange, answer: StepAnswer): Promise<void> {
     return;
   }
   const body = await exchange.walker.anthropic.error_envelope({ argument: { reply_kind: answer.reply_kind, message: answer.message! } });
-  outlet.whole(answer.status, body.headers, body.bytes);
+  outlet.whole(answer.status, [...body.headers, ...answer.headers], body.bytes);
 }
 
 /** Performs one step; answers the report it owes `step`, or undefined when the walk ends here. */
@@ -168,6 +170,9 @@ async function performed(exchange: Exchange, answer: StepAnswer): Promise<Report
       return undefined;
     case step.FOREBAY_STEP_ESTIMATE_TOKENS:
       await exchange.walker.estimateTokens();
+      return undefined;
+    case step.FOREBAY_STEP_ANSWER_HERE:
+      await exchange.request.answerHere!(exchange.snapshot.entries);
       return undefined;
     case step.FOREBAY_STEP_CALL_PROVIDER:
       return called(exchange, answer);
@@ -182,13 +187,18 @@ async function performed(exchange: Exchange, answer: StepAnswer): Promise<Report
   }
 }
 
+/** What the first step reads: a listing waits for the round it lists, any other for one only when C says so. */
+function firstSnapshot(walker: Walker, request: Walked): Promise<Snapshot> {
+  return request.answerHere === undefined ? walker.catalog.standing() : walker.catalog.current();
+}
+
 /**
  * Walks one request along the chain C answers, step by step, until C says it is done: every branch is C's, and this
  * holds only the calls, the I/O and their order.
  */
 export async function walk(walker: Walker, request: Walked, outlet: Outlet): Promise<void> {
   const { signal } = outlet;
-  const exchange: Exchange = { walker, request, outlet, relay: new Relay(walker.anthropic, walker.enums, outlet), snapshot: await walker.catalog.current(), refreshed: false };
+  const exchange: Exchange = { walker, request, outlet, relay: new Relay(walker.anthropic, walker.enums, outlet), snapshot: await firstSnapshot(walker, request), refreshed: false };
   let answer = await stepped(exchange);
   try {
     while (answer.kind !== walker.enums.routing.forebay_step_kind.FOREBAY_STEP_DONE && !signal.aborted) {

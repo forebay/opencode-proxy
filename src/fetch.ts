@@ -2,7 +2,7 @@ import type { Catalog } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import { BodyTooLarge, bodyOf, Outlet, pairsOf } from "./outlet.js";
 import { passThrough, type Undecoded } from "./pass-through.js";
-import type { Anthropic, Body, Enums, LimitsAnswer, LogLine, Routing } from "./services.js";
+import type { Anthropic, Body, CatalogModel, Enums, LimitsAnswer, LogLine, RouteAnswer, Routing } from "./services.js";
 import type { ProxySettings } from "./settings.js";
 import { walk, type Walked } from "./walk.js";
 
@@ -38,28 +38,33 @@ function modelIdOf(lookup: string): string {
   }
 }
 
-async function models(proxy: Proxy, outlet: Outlet, lookup: string | undefined): Promise<void> {
-  const { entries } = await proxy.catalog.current();
+async function models(proxy: Proxy, outlet: Outlet, lookup: string | undefined, entries: readonly CatalogModel[]): Promise<void> {
   if (lookup === undefined) written(outlet, await proxy.anthropic.model_listing({ argument: { models: entries } }));
   else written(outlet, await proxy.anthropic.model_lookup({ argument: { models: entries, id: modelIdOf(lookup) } }));
 }
 
-/** The request as the walk takes it, or undefined once C's decode answered a reply of its own. */
-async function decoded(proxy: Proxy, request: Request, body: Uint8Array, outlet: Outlet, operation: number): Promise<Walked | undefined> {
+/** A request the proxy answers itself, unless C sends it upstream as it came. */
+function answeredHere(proxy: Proxy, request: Request, answerHere: NonNullable<Walked["answerHere"]>): Walked {
+  return { headers: pairsOf(request.headers), model: null, passThrough: false, operation: proxy.enums.routing.forebay_operation.FOREBAY_OPERATION_ANSWERED_HERE, answerHere };
+}
+
+/** The request as the walk takes it, one whose body C cannot read answered with the reply of C's decode. */
+async function decoded(proxy: Proxy, request: Request, body: Uint8Array, outlet: Outlet, operation: number): Promise<Walked> {
   const answer = await proxy.anthropic.decode_request({ argument: { bytes: body, headers: pairsOf(request.headers) } });
   if (answer.request === undefined) {
-    await envelope(proxy, outlet, answer.status, answer.reply_kind, answer.message!);
-    return undefined;
+    return answeredHere(proxy, request, () => envelope(proxy, outlet, answer.status, answer.reply_kind, answer.message!));
   }
   return { ir: answer.request, headers: answer.forwarded_headers, model: answer.request.model, passThrough: false, operation };
 }
 
-/** The request of the route C chose, or undefined once a reply of C's decode went out. */
-async function walkedOf(proxy: Proxy, route: number, request: Request, body: Uint8Array, outlet: Outlet): Promise<Walked | undefined> {
+/** The request of the route C chose. */
+async function walkedOf(proxy: Proxy, { kind: route, model_id }: RouteAnswer, request: Request, body: Uint8Array, outlet: Outlet): Promise<Walked> {
   const kinds = proxy.enums.anthropic.forebay_anthropic_route_kind;
   const operations = proxy.enums.routing.forebay_operation;
   if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MESSAGES) return decoded(proxy, request, body, outlet, operations.FOREBAY_OPERATION_MESSAGE);
   if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_COUNT_TOKENS) return decoded(proxy, request, body, outlet, operations.FOREBAY_OPERATION_COUNT_TOKENS);
+  if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MODEL_LIST) return answeredHere(proxy, request, (entries) => models(proxy, outlet, undefined, entries));
+  if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MODEL_LOOKUP) return answeredHere(proxy, request, (entries) => models(proxy, outlet, model_id!, entries));
   const carriesPrompt = route === kinds.FOREBAY_ANTHROPIC_ROUTE_OTHER_PROMPT;
   return { headers: pairsOf(request.headers), model: null, passThrough: !carriesPrompt, operation: carriesPrompt ? operations.FOREBAY_OPERATION_OTHER_PROMPT : operations.FOREBAY_OPERATION_MESSAGE };
 }
@@ -71,14 +76,9 @@ function pathOf(request: Request): string {
 
 async function routed(proxy: Proxy, request: Request, outlet: Outlet): Promise<void> {
   const path = pathOf(request);
-  const route = await proxy.anthropic.route_request({ argument: { method: request.method, path } });
-  if (route.kind === proxy.enums.anthropic.forebay_anthropic_route_kind.FOREBAY_ANTHROPIC_ROUTE_MODEL_LIST || route.kind === proxy.enums.anthropic.forebay_anthropic_route_kind.FOREBAY_ANTHROPIC_ROUTE_MODEL_LOOKUP) {
-    await models(proxy, outlet, route.kind === proxy.enums.anthropic.forebay_anthropic_route_kind.FOREBAY_ANTHROPIC_ROUTE_MODEL_LOOKUP ? route.model_id! : undefined);
-    return;
-  }
   const body = await bodyOf(request, proxy.limits.max_request_bytes);
-  const walked = await walkedOf(proxy, route.kind, request, body, outlet);
-  if (walked === undefined) return;
+  const route = await proxy.anthropic.route_request({ argument: { method: request.method, path, has_body: body.length > 0 ? 1 : 0 } });
+  const walked = await walkedOf(proxy, route, request, body, outlet);
   const { upstream, placeholderAuthorization } = proxy.settings;
   const through = { routing: proxy.routing, enums: proxy.enums.routing, anthropic: proxy.anthropic, upstream, placeholderAuthorization, keyHeaders: route.key_headers ?? [], writeLog: proxy.writeLog };
   const undecoded: Undecoded = { method: request.method, url: path, headers: request.headers, body };
