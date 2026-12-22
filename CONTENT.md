@@ -35,8 +35,7 @@ Every request a session makes to that provider (`primary`, `compaction`, `title`
 documentation shows that hook only for editing a request; setting the response is in its published types and code, and
 `test/takeover.test.ts` guards it on every pinned version. No config file is edited and no credential is written.
 
-A request whose event already holds a `response` is left alone: the loader's entry answers for a model nothing serves
-with the reason, which would otherwise go on to `upstream`.
+A request whose event already holds a `response` is left alone, since another plugin answered it.
 
 **Limit:** a request OpenCode makes outside a session (`ctx.experimental.generate`, which only another plugin calls)
 runs no hook, so it goes to the provider's base URL, which no server answers, and fails.
@@ -44,12 +43,16 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
 **What a loader's entry works around, since OpenCode 2 offers a plugin of its server nothing better:**
 
 - OpenCode loads plugins one after another and holds every prompt until all are loaded, so the entry starts the host
-  beside it and holds back, in the `prompt` hook, only a prompt for a model OpenCode does not list yet.
-- It has no message such a plugin could show, only a terminal's plugin has, and tells a hook's error as a bare status
-  500. The entry lists a model that is asked for and missing, and answers it with the reason as the request's error.
-- `opencode models` on a private server asks once and at once, so it lists a provider's models only when they are there
-  by then; a server that lives on lists them as soon as the host is up.
-- A server killed with its command, as a private one is on Windows, runs no plugin's cleanup.
+  beside it, and only a request for a model of this provider waits for it.
+- OpenCode takes another vendor's model, without a word, for a prompt whose model it does not list, unless the session
+  names it. So the entry keeps the models last offered and lists them at once, and before a prompt it lists the model
+  OpenCode would pick if it is this provider's and missing.
+- OpenCode runs the hooks that stood when a request began, so the entry hands this `setup` a context of its own: it
+  passes on to the `http.request` answer registered there, and lists what is offered through the `transform`.
+- OpenCode has no message a plugin of its server could show, only a terminal's plugin has, and tells a hook's error as a
+  bare status 500. A request that cannot be served is answered with the reason as its error.
+- A server killed with its command, as a private one is on Windows, runs no plugin's cleanup, so the record of its run
+  stays until the next start, which takes it for dead.
 
 ## Structure
 
