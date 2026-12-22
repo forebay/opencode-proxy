@@ -136,7 +136,29 @@ async function interruptedRun(version: string, mode: string, head: boolean): Pro
   const within = await scratch({ mode, record });
   writeFileSync(join(configDirectoryOf(within.home.base), "plugins", "interrupter.js"), interrupterSource(record, head));
   await opencode(version, within, ["run", "--title", "interrupted", "-m", MODEL_REFERENCE, "say hi"]);
-  return readFileSync(record, "utf8").trim().split("\n");
+  return linesOf(record);
+}
+
+/** An OpenCode plugin that records the kind of every model request and compacts the session once its first step began. */
+function compacterSource(kinds: string): string {
+  return `import { appendFileSync } from "node:fs";
+export default {
+  id: "compacter",
+  async setup(ctx) {
+    await ctx.session.hook("http.request", (event) => appendFileSync(${JSON.stringify(kinds)}, event.kind + "\\n"));
+    void (async () => {
+      for await (const event of ctx.event.subscribe({ types: ["session.step.started"] })) {
+        await ctx.session.compact({ sessionID: event.data.sessionID });
+        return;
+      }
+    })();
+  },
+};
+`;
+}
+
+function linesOf(file: string): string[] {
+  return readFileSync(file, "utf8").trim().split("\n");
 }
 
 /** Every file under `directory` whose name is `name`. */
@@ -207,6 +229,40 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
     await expectIsolated(version, within);
     expectListed(warmed);
     both.forEach(expectServed);
+  }, RUN_BOUND);
+
+  it("reads every kind of request OpenCode sends: a title, a turn with tools, its result beside the thinking, and a compaction", async () => {
+    const folder = join(root!.base, `requests-${version}`);
+    mkdirSync(folder);
+    const requests = join(folder, "requests.jsonl");
+    const kinds = join(folder, "kinds.log");
+    const model = "claude-opus-5";
+    const within = await scratch({ model, requests, reads: "note.txt" });
+    writeFileSync(join(within.project, "note.txt"), "the note");
+    writeFileSync(join(configDirectoryOf(within.home.base), "plugins", "compacter.js"), compacterSource(kinds));
+
+    expectServed(await opencode(version, within, ["run", "--auto", "-m", `forebay/${model}`, "read the note"]));
+
+    const decoded = linesOf(requests).map((line) => JSON.parse(line) as { model: string; messages: { role: string; content: object[] }[] });
+    expect(new Set(linesOf(kinds))).toEqual(new Set(["title", "primary", "compaction"]));
+    expect(decoded).toHaveLength(linesOf(kinds).length);
+    const turns = decoded.flatMap(({ messages }) => messages);
+    expect(turns).toContainEqual(expect.objectContaining({ role: "assistant", content: [
+      expect.objectContaining({ kind: 5, text: "I have to read it", signature: "c2lnbmVk" }),
+      expect.objectContaining({ kind: 3, id: "toolu_test", name: "read", input: { path: "note.txt" } }),
+    ] }));
+    expect(turns).toContainEqual(expect.objectContaining({ role: "user", content: [expect.objectContaining({ kind: 4, tool_use_id: "toolu_test" })] }));
+  }, RUN_BOUND);
+
+  it("ends at once with the reset time when every account is limited, never asking again", async () => {
+    const record = join(root!.base, `limited-${version}.log`);
+    const within = await scratch({ mode: "rate-limited", record });
+
+    const run = await opencode(version, within, ["run", "--title", "limited", "-m", MODEL_REFERENCE, "say hi"]);
+
+    expect(run.code).toBe(1);
+    expect(run.stderr).toMatch(/usage limit · resets/);
+    expect(linesOf(record)).toHaveLength(1);
   }, RUN_BOUND);
 
   it("tells the provider that a request was interrupted before its reply began", async () => {

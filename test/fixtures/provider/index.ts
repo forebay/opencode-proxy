@@ -40,7 +40,7 @@ interface Probe {
 
 interface HandleInput {
   readonly argument: {
-    readonly request: { model: string; stream?: number; has_max_tokens?: number; max_tokens?: bigint | number };
+    readonly request: { model: string; messages?: unknown; has_tools?: number; stream?: number; has_max_tokens?: number; max_tokens?: bigint | number };
     readonly token: bigint;
   };
 }
@@ -54,6 +54,7 @@ const END = 2;
 const STREAM_FAILED = 3;
 const THROWN = 4;
 const HANG_HANDLE_BOUND = 10_000;
+const TOOL_CALL = "toolu_test";
 
 async function optionalText(config: Config, key: string): Promise<string | undefined> {
   const answer = await config.get({ key });
@@ -83,6 +84,26 @@ function streamed(model: string, text: string): object[] {
 
 function stream(events: object[], failure: string | undefined, hangMilliseconds = 0, endless = false): object {
   return { kind: STREAM, stream: { events, failure, hangMilliseconds, endless, reading: false } satisfies Stream };
+}
+
+function jsonOf(value: unknown): string {
+  return JSON.stringify(value, (_key, member: unknown) => (typeof member === "bigint" ? Number(member) : member));
+}
+
+/** A turn that thinks and then calls OpenCode's `read` tool for `path`. */
+function toolCall(model: string, path: string): object[] {
+  return [
+    { kind: 1, id: "msg_test", model, role: "assistant" },
+    { kind: 2, index: 0, block_kind: 5 },
+    { kind: 4, index: 0, text: "I have to read it" },
+    { kind: 5, index: 0, signature: "c2lnbmVk" },
+    { kind: 7, index: 0 },
+    { kind: 2, index: 1, block_kind: 3, tool_use_id: TOOL_CALL, tool_name: "read" },
+    { kind: 6, index: 1, partial_json: JSON.stringify({ path }) },
+    { kind: 7, index: 1 },
+    { kind: 8, stop_reason: "tool_use" },
+    { kind: 9 },
+  ];
 }
 
 function handled(mode: string, name: string, request: { model: string; stream?: number }): object {
@@ -152,6 +173,10 @@ export default {
     const record = await optionalText(config, "record");
     /** Writes a line another process reads: OpenCode's server holds this provider, and the test runs outside it. */
     const recorded = (what: string): void => (record === undefined ? undefined : appendFileSync(record, `${what}\n`));
+    /** The file every request `handle` got is appended to, one JSON line each. */
+    const requests = await optionalText(config, "requests");
+    /** The file OpenCode is made to read by its own tool before the provider answers with text. */
+    const reads = await optionalText(config, "reads");
     const running = new Map<bigint, () => void>();
     let asks = 0;
     context.services.register(context.service(`${name}:probe`), probe);
@@ -173,6 +198,8 @@ export default {
         probe.handled.push(token);
         recorded(`handled ${token}`);
         probe.handledMaxTokens.push(request.has_max_tokens === 1 ? request.max_tokens ?? null : null);
+        if (requests !== undefined) appendFileSync(requests, `${jsonOf(request)}\n`);
+        if (reads !== undefined && request.has_tools === 1 && !jsonOf(request.messages).includes(TOOL_CALL)) return stream(toolCall(request.model, reads), undefined);
         if (mode === "hang-handle") return cancelledCall(running, token);
         return handled(mode, name, request);
       },
