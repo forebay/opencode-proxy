@@ -113,6 +113,17 @@ async function served(proxy: Proxy, request: Request, outlet: Outlet): Promise<v
   }
 }
 
+/** Whether C sends upstream what the proxy would answer itself, as it does in a session with no provider and no map. */
+export async function isBare(proxy: Proxy): Promise<boolean> {
+  let goesUpstream = false;
+  const nothing = async (): Promise<void> => undefined;
+  const { routing, anthropic, enums, settings, catalog, writeLog, servedBy } = proxy;
+  const passThrough = async (): Promise<void> => void (goesUpstream = true);
+  const asked = { headers: [], model: null, passThrough: false, operation: enums.routing.forebay_operation.FOREBAY_OPERATION_ANSWERED_HERE, answerHere: nothing };
+  await walk({ routing, anthropic, enums, settings, catalog, writeLog, servedBy, passThrough, estimateTokens: nothing }, asked, new Outlet(new AbortController().signal));
+  return goesUpstream;
+}
+
 /** One request being answered: the Response it settles with, and when nothing of it runs any more. */
 export interface Answer {
   readonly response: Promise<Response>;

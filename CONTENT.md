@@ -45,9 +45,12 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
 - OpenCode loads plugins one after another and holds every prompt until all are loaded, so the entry starts the host
   beside it, and only a request for a model of this provider waits for it.
 - OpenCode takes another vendor's model, without a word, for a prompt whose model it does not list, unless the session
-  names it. So the entry keeps the models last offered and lists them at once, and before a prompt it lists the model
-  OpenCode would pick if it is this provider's and missing. After `opencode.providerId` changed, a model last used under
-  an earlier id is still this provider's.
+  names it. So the entry keeps the models last offered in OpenCode's plugin store and lists them at once, and before a
+  prompt it lists the model OpenCode would pick if it is this provider's and missing. OpenCode's terminal picks for
+  itself and names the pick as if the user had, so while the host starts the entry holds a first prompt against what the
+  user chose (the agent's model, the configured one, the terminal's own list of recent ones) and moves the session to
+  the model meant. A prompt nobody chose a model for waits for the host, and is refused when none comes. After
+  `opencode.providerId` changed, a model last used under an earlier id is still this provider's.
 - OpenCode lays the providers the user configured over what a plugin lists. An id that is one of theirs is theirs: the
   entry answers no request to it, lists no model under it once the host is up, and tells so on its error output.
 - OpenCode runs the hooks that stood when a request began, so the entry hands this `setup` a context of its own: it
@@ -115,6 +118,9 @@ slash and an escape in the path name the same request.
 Of two providers that offer a model the user mapped to neither, the first in order serves it, but until it has answered
 which models it serves the other does. The log says once when a model moves (`beta served ..., which alpha served
 before`); a slot in the model map keeps it at one.
+
+In a session with no provider and no map a loader's entry refuses a prompt itself, since nobody who took a model of this
+provider meant the upstream: the service's `isBare` tells it, and every other refusal is this proxy's, whose reason names the provider.
 
 OpenCode asks again after a 503 up to 10 times, telling the reason only as a retry, so each 503 carries
 `x-should-retry: false` but "has not answered yet", which another try may end. OpenCode then ends the turn at once with
