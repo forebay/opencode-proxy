@@ -82,8 +82,12 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   prompt it lists the model OpenCode would pick if it is this provider's and missing. OpenCode's terminal picks for
   itself and names the pick as if the user had, so while the host starts the entry holds a first prompt against what the
   user chose (the agent's model, the configured one, the terminal's own list of recent ones) and moves the session to
-  the model meant. A prompt nobody chose a model for waits for the host, and is refused when none comes. After
-  `opencode.providerId` changed, a model last used under an earlier id is still this provider's.
+  the model meant. After `opencode.providerId` changed, a model last used under an earlier id is still this provider's.
+- OpenCode's desktop app keeps the user's pick to itself, so the entry never moves its session, and leaves any prompt to
+  a vendor the user set up alone. A prompt to one of OpenCode's free models that nobody is known to have chosen waits
+  for the host. It is refused once when none comes, and not again until the host ran, or never while the user has
+  `opencode-proxy` disabled. The app's is also refused, once a session, when a model of this provider was used before
+  and the host only just came. `RULES` in the entry is the whole of it, row by row.
 - OpenCode lays the providers the user configured over what a plugin lists. An id that is one of theirs is theirs: the
   entry answers no request to it, lists no model under it once the host is up, and tells so on its error output.
 - OpenCode runs the hooks that stood when a request began, so the entry hands this `setup` a context of its own: it
