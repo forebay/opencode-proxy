@@ -50,7 +50,7 @@
   "settings": {
     "upstream": {"type": "text", "layer": "portable", "label": "Upstream URL"},
     "proxy.placeholderAuthorization": {"type": "text", "layer": "portable", "label": "Placeholder key OpenCode is handed"},
-    "opencode.providerId": {"type": "text", "layer": "portable", "label": "OpenCode provider id"},
+    "opencode.providerId": {"type": "text", "layer": "portable", "label": "OpenCode provider id, which none of your own providers may have"},
     "opencode.providerName": {"type": "text", "layer": "portable", "label": "OpenCode provider name"},
     "opencode.baseURL": {"type": "text", "layer": "portable", "label": "OpenCode provider base URL"},
     "routing.tierSourceProvider": {"type": "text", "layer": "portable", "label": "Provider whose models name the tiers"},

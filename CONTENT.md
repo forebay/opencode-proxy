@@ -46,7 +46,10 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   beside it, and only a request for a model of this provider waits for it.
 - OpenCode takes another vendor's model, without a word, for a prompt whose model it does not list, unless the session
   names it. So the entry keeps the models last offered and lists them at once, and before a prompt it lists the model
-  OpenCode would pick if it is this provider's and missing.
+  OpenCode would pick if it is this provider's and missing. After `opencode.providerId` changed, a model last used under
+  an earlier id is still this provider's.
+- OpenCode lays the providers the user configured over what a plugin lists. An id that is one of theirs is theirs: the
+  entry answers no request to it, lists no model under it once the host is up, and tells so on its error output.
 - OpenCode runs the hooks that stood when a request began, so the entry hands this `setup` a context of its own: it
   passes on to the `http.request` answer registered there, and lists what is offered through the `transform`.
 - OpenCode has no message a plugin of its server could show, only a terminal's plugin has, and tells a hook's error as a
