@@ -68,8 +68,9 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   stream itself. What runs beside the execution is not ended: a title, a `generate`, and a compaction OpenCode computes
   ahead of need, which it announces with no `session.compaction.started`.
 - `src/fetch.ts`: one request: `anthropic.route_request`; the model routes are answered from the catalog's entries
-  and `anthropic.model_listing` or `model_lookup`, a messages body is decoded by `anthropic.decode_request`, and every
-  other request is walked as a pass-through. No arrival is asked, since no request crossed a socket.
+  and `anthropic.model_listing` or `model_lookup`, a messages body and a count of tokens are decoded by
+  `anthropic.decode_request`, and every other request is walked by the operation of its route: another prompt, such as
+  a batch, or a pass-through. No arrival is asked, since no request crossed a socket.
 - `src/walk.ts`: the loop, `routing.step` until it answers done, performing each step and reporting how it went;
   exhaustion is answered by `anthropic.rate_limit_reply`, never by the upstream's own 429. Each provider call carries
   a random token, and the provider's `cancel` is called with it when OpenCode gives the request up, until the call's
@@ -82,11 +83,29 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   decodes a compressed body itself, and `routing.failure` for an unreachable upstream.
 - `src/catalog.ts`: the providers' models, kept by forebay-library's catalog object; it performs the asks and sets the
   timers C names and parks each request on the round C names. It tells `setup` when the models changed, which asks
-  OpenCode to `reload` its providers, since OpenCode's server runs for days.
+  OpenCode to `reload` its providers, since OpenCode's server runs for days. It reports a provider that joins or leaves
+  at once, so one that comes and goes between two requests counts too.
 - `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`, and the settings file C names to the
   user from its `settings_file`.
 - `src/zone.ts`: the machine's zone offset and its en-US and en-GB short names at an instant, from `Intl`; C chooses
   the name a reset is given in.
+
+## What reaches the upstream
+
+A request that carries a prompt reaches it only while the user mapped no model and this session, which is as long as
+OpenCode's process holds the host, had no provider. The decision is `routing.step`'s, over the slots `catalog_read`
+answers.
+
+| the provider that would serve the model | nothing mapped | the model, or any other, mapped |
+| --- | --- | --- |
+| runs | served by it | served by the slot's, or by the default |
+| has not answered which models it serves, or its answer was refused | waits for the round, then 503 "has not answered yet" | the same, naming it |
+| ran in this session and left | 503 "is not running", naming it | the same |
+| was never offered in this session | the upstream | 503 "is not running", naming it |
+
+A count of tokens is answered as its message would be, but for a model that is served with an estimate made here, which
+the log says; a batch and any other prompt is a 400 but in that one case; a map that cannot be read makes all of them a
+503 saying why. A doubled or trailing slash and an escape in the path name the same request.
 
 ## Configuration
 
@@ -106,6 +125,8 @@ out by `runtime_testing` through runtime's own writers, so its layout has one ow
 - `test/setup.test.ts` lays out a temporary home with the four `SPISOR_*` places under it, installs the proxy and the
   test provider of `test/fixtures/provider/` into it, runs `runtime` under weivel/typescript's `startHost` in process,
   and calls the service with a context of its own that records what is registered and sends requests through the hook.
+  The proxy runs there under `test/fixtures/proxy/`, whose context withdraws a provider or offers it again when a test
+  says so, as the host does with one that died or started. An upstream on this machine shows what would leak.
 - `test/running-requests.test.ts` says for each order of a request and an event which requests end, under a clock of its
   own.
 - `test/takeover.test.ts` runs a bare plugin, with nothing of ours in it, inside the real OpenCode: its `http.request`

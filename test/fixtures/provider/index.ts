@@ -1,4 +1,5 @@
 import { appendFileSync } from "node:fs";
+import { offer, withdraw } from "../withdrawn.js";
 
 interface SettingAnswer {
   readonly value: { readonly kind: number; readonly text: string | null };
@@ -31,6 +32,9 @@ interface Stream {
 
 /** What the test reads of the provider through the service it registers. */
 interface Probe {
+  /** Has the host offer the provider, when `joinsLater` kept it back, and stop offering it, as one that died. */
+  join(): void;
+  leave(): void;
   released: number;
   releasedWhileReading: number;
   asks: number;
@@ -186,7 +190,7 @@ export default {
     const firstAskModel = (await optionalText(config, "firstAskModel")) ?? model;
     const output = await optionalText(config, "output");
     const limits = output === undefined ? {} : { has_output: 1, output: Number(output) };
-    const probe: Probe = { released: 0, releasedWhileReading: 0, asks: 0, handled: [], cancelled: [], handledMaxTokens: [] };
+    const probe: Probe = { join: () => offer(implementation), leave: () => withdraw(implementation), released: 0, releasedWhileReading: 0, asks: 0, handled: [], cancelled: [], handledMaxTokens: [] };
     const record = await optionalText(config, "record");
     /** Writes a line another process reads: OpenCode's server holds this provider, and the test runs outside it. */
     const recorded = (what: string): void => (record === undefined ? undefined : appendFileSync(record, `${what}\n`));
@@ -199,7 +203,7 @@ export default {
     let asks = 0;
     context.services.register(context.service(`${name}:probe`), probe);
     if (activateDelay > 0) await waited(activateDelay);
-    context.provide(context.capability("forebay.provider"), {
+    const implementation = {
       async models() {
         asks += 1;
         probe.asks = asks;
@@ -248,6 +252,8 @@ export default {
         recorded("released");
         if (input.stream.reading) probe.releasedWhileReading += 1;
       },
-    });
+    };
+    if ((await optionalText(config, "joinsLater")) !== undefined) withdraw(implementation);
+    context.provide(context.capability("forebay.provider"), implementation);
   },
 };

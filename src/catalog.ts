@@ -71,6 +71,14 @@ export class Catalog {
     return this.#read();
   }
 
+  /**
+   * Has routing see which implementations are offered now, as a provider joins or leaves, so one that comes and goes
+   * between two requests still counts as offered in this session.
+   */
+  noticed(): void {
+    void this.#requested(this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_READ);
+  }
+
   /** The snapshot after a step found no model, once it reported NO_MODEL and waited on the round C named. */
   async refreshed(): Promise<Snapshot> {
     await this.#requested(this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_NO_MODEL);

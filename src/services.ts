@@ -75,6 +75,8 @@ export interface StepArgument {
   readonly login_command: unknown;
   readonly settings_file: unknown;
   readonly report?: Report;
+  /** A forebay_operation. */
+  readonly operation: number;
 }
 
 export interface StepAnswer {
@@ -219,6 +221,7 @@ export interface Anthropic {
   model_listing(input: { argument: { models: readonly CatalogModel[] } }): Promise<Body>;
   model_lookup(input: { argument: { models: readonly CatalogModel[]; id: string } }): Promise<Body>;
   rate_limit_reply(input: { argument: RateLimitArgument }): Promise<Reply>;
+  estimate_tokens(input: { argument: { bytes: Uint8Array } }): Promise<Body>;
 }
 
 export interface ProviderHandleAnswer {
@@ -263,7 +266,8 @@ export interface Log {
  * the names are written here: the numbers are the descriptions', which the plugin's context answers.
  */
 export const ROUTING_ENUM_NAMES = {
-  forebay_step_kind: ["FOREBAY_STEP_PASS_THROUGH", "FOREBAY_STEP_REFRESH_MODELS", "FOREBAY_STEP_CALL_PROVIDER", "FOREBAY_STEP_REPLY", "FOREBAY_STEP_END_STREAM", "FOREBAY_STEP_DONE"],
+  forebay_step_kind: ["FOREBAY_STEP_PASS_THROUGH", "FOREBAY_STEP_REFRESH_MODELS", "FOREBAY_STEP_CALL_PROVIDER", "FOREBAY_STEP_REPLY", "FOREBAY_STEP_END_STREAM", "FOREBAY_STEP_DONE", "FOREBAY_STEP_ESTIMATE_TOKENS"],
+  forebay_operation: ["FOREBAY_OPERATION_MESSAGE", "FOREBAY_OPERATION_COUNT_TOKENS", "FOREBAY_OPERATION_OTHER_PROMPT"],
   forebay_report_kind: ["FOREBAY_REPORT_RESPONSE", "FOREBAY_REPORT_STREAMED", "FOREBAY_REPORT_STREAM_FAILED", "FOREBAY_REPORT_THROWN", "FOREBAY_REPORT_FAILURE"],
   forebay_reply_kind: ["FOREBAY_REPLY_PROVIDER_FAILURE", "FOREBAY_REPLY_RATE_LIMITED"],
   forebay_failure_reason: ["FOREBAY_UPSTREAM_UNREACHABLE", "FOREBAY_REQUEST_FAILED"],
@@ -277,7 +281,7 @@ export const ROUTING_ENUM_NAMES = {
 export type RoutingEnums = RequiredEnums<typeof ROUTING_ENUM_NAMES>;
 
 export const ANTHROPIC_ENUM_NAMES = {
-  forebay_anthropic_route_kind: ["FOREBAY_ANTHROPIC_ROUTE_MESSAGES", "FOREBAY_ANTHROPIC_ROUTE_MODEL_LIST", "FOREBAY_ANTHROPIC_ROUTE_MODEL_LOOKUP"],
+  forebay_anthropic_route_kind: ["FOREBAY_ANTHROPIC_ROUTE_MESSAGES", "FOREBAY_ANTHROPIC_ROUTE_MODEL_LIST", "FOREBAY_ANTHROPIC_ROUTE_MODEL_LOOKUP", "FOREBAY_ANTHROPIC_ROUTE_COUNT_TOKENS", "FOREBAY_ANTHROPIC_ROUTE_OTHER_PROMPT"],
   forebay_ir_event_kind: ["FOREBAY_IR_EVENT_ERROR"],
 } as const;
 
