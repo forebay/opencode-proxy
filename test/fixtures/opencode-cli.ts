@@ -1,6 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 
 const REPOSITORY = resolve(import.meta.dirname, "..", "..");
@@ -116,12 +115,12 @@ export interface OpencodeServer {
 }
 
 /**
- * Starts OpenCode's server on a free port, with the environment `env` alone.
- * @implNote Never the shared server's own start, whose port is fixed, so it cannot meet one the user runs.
+ * Starts OpenCode's shared server on a free port, with the environment `env` alone, whose `XDG_STATE_HOME` it is
+ * registered in.
+ * @implNote Never `opencode service start`, whose port is fixed, so it cannot meet one the user runs.
  */
 export async function startedServer(binary: string, directory: string, env: NodeJS.ProcessEnv): Promise<OpencodeServer> {
-  const secured = { ...env, OPENCODE_PASSWORD: randomUUID() };
-  const server = spawn(binary, ["serve", "--port", "0"], { cwd: directory, env: secured, stdio: ["ignore", "pipe", "ignore"] });
+  const server = spawn(binary, ["serve", "--service", "--port", "0"], { cwd: directory, env, stdio: ["ignore", "pipe", "ignore"] });
   const ended = new Promise<void>((resolve) => server.once("close", () => resolve()));
   const url = await new Promise<string>((resolve, reject) => {
     let output = "";
@@ -133,6 +132,8 @@ export async function startedServer(binary: string, directory: string, env: Node
       if (listening !== null) resolve(listening[1]!);
     });
   });
+  const { password } = JSON.parse(readFileSync(join(env.XDG_STATE_HOME!, "opencode", "service.json"), "utf8")) as { password: string };
+  const secured = { ...env, OPENCODE_PASSWORD: password };
   return {
     run: (parameters, directory, bound) => ran(binary, ["--server", url, ...parameters], directory, secured, bound),
     stop: () => {
