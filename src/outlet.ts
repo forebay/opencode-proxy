@@ -52,15 +52,15 @@ export class Outlet {
   #ended = false;
   #pulled: (() => void) | undefined;
 
-  constructor(callerSignal: AbortSignal | null) {
+  constructor(callerSignal: AbortSignal) {
     this.signal = this.#gone.signal;
     this.response = new Promise((resolve, reject) => {
       this.#resolve = resolve;
       this.#reject = reject;
     });
     this.signal.addEventListener("abort", () => this.#abandoned(), { once: true });
-    if (callerSignal?.aborted) this.#gone.abort(abortReason(callerSignal));
-    else callerSignal?.addEventListener("abort", () => this.#gone.abort(abortReason(callerSignal)), { once: true });
+    if (callerSignal.aborted) this.#gone.abort(abortReason(callerSignal));
+    else callerSignal.addEventListener("abort", () => this.#gone.abort(abortReason(callerSignal)), { once: true });
   }
 
   get headersSent(): boolean {

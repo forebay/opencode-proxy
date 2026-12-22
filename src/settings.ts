@@ -1,6 +1,6 @@
 import type { Config, RoutingProfile } from "./services.js";
 
-/** What the `config` hook names the provider it adds to OpenCode, and the base its model requests are addressed to. */
+/** What the proxy names the provider it adds to OpenCode, and the base its model requests are addressed to. */
 export interface OpencodeSettings {
   readonly providerId: unknown;
   readonly providerName: unknown;

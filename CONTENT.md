@@ -13,18 +13,30 @@ An in-process entry in OpenCode's plugin folder imports weivel/typescript's in-p
 (`weivel-host-in-process.mjs`, with the pinned `node_modules/koffi` beside it), calls `startHost` over `runtime` with
 `<loader id> in-process`, a run that serves its own process and never claims the loader, so every OpenCode process
 hosts its own, asks
-the running host for the service `opencode-proxy:opencode-plugin` and returns what it answers to OpenCode. The service
-is a function from OpenCode's plugin input to its hooks. The entry names a service id, never proxy code.
+the running host for the service `opencode-proxy:opencode-plugin` and calls it with the context OpenCode hands a
+plugin. The service is the `setup` of an OpenCode 2.x plugin: it answers the cleanup OpenCode calls when the project
+folder unloads. OpenCode is a client and a server, and a plugin runs in the server, once per project folder. The entry
+names a service id, never proxy code.
 
-The `config` hook adds `config.provider.<providerId>` with `npm: "@ai-sdk/anthropic"`, the catalog's model entries
-with their context and output limits, `options.apiKey` the placeholder authorization (the model client refuses to run
-without a key), and `options.fetch`, through which OpenCode's model client sends every request to this process. No
-config file is edited and `auth.json` is never written.
+`setup` adds the provider `<providerId>` through `provider.transform`: the package
+`@opencode/ai/providers/anthropic-compatible`, which is OpenCode's own client for the Anthropic wire, the catalog's
+models with their context and output limits, and as its key the placeholder authorization, without which the client
+refuses to run. Each model is declared unable to take what only Anthropic's own API takes (system messages and effort in
+the middle of a conversation, a thinking block binding), since OpenCode otherwise decides that by the model's id.
+
+Every request a session makes to that provider (`primary`, `compaction`, `title` and `generate`) reaches the
+`http.request` hook, which sets the event's `response`, so OpenCode never opens a connection. OpenCode's documentation
+shows that hook only for editing a request; setting the response is in its published types and code, and
+`test/takeover.test.ts` guards it on every pinned version. No config file is edited and no credential is written.
+
+**Limit:** a request OpenCode makes outside a session (`ctx.experimental.generate`, which only another plugin calls) runs
+no hook, so it goes to the provider's base URL, which no server answers, and fails.
 
 ## Structure
 
 - `src/plugin.ts`: activation; opens the catalog and registers `opencode-proxy:opencode-plugin`.
-- `src/hooks.ts`: the `config` hook, copying C's model entries into OpenCode's provider entry.
+- `src/setup.ts`: `setup`, writing C's model entries as OpenCode's models and answering each request of the hook.
+- `src/opencode.ts`: the part of OpenCode's plugin context the proxy uses, so nothing of OpenCode's is imported.
 - `src/fetch.ts`: one request: `anthropic.route_request`; the model routes are answered from the catalog's entries
   and `anthropic.model_listing` or `model_lookup`, a messages body is decoded by `anthropic.decode_request`, and every
   other request is walked as a pass-through. No arrival is asked, since no request crossed a socket.
@@ -60,16 +72,19 @@ the proxy's settings.
 with CMake into `native/` (`scripts/native.ts`), builds and type-checks, and runs vitest. Every temporary home is laid
 out by `runtime_testing` through runtime's own writers, so its layout has one owner in C.
 
-- `test/hooks.test.ts` lays out a temporary home with the four `SPISOR_*` places under it, installs the proxy and the
+- `test/setup.test.ts` lays out a temporary home with the four `SPISOR_*` places under it, installs the proxy and the
   test provider of `test/fixtures/provider/` into it, runs `runtime` under weivel/typescript's `startHost` in process,
-  and calls the service's hooks and fetch directly.
-- `test/opencode.test.ts` installs the OpenCode version `test/opencode-version.json` names into a temporary
-  directory, writes the in-process entry into an isolated OpenCode home, and runs `opencode models` and
-  `opencode run` against the test provider, one OpenCode after another and two at once, asserting no JavaScript
-  listen after the entry loaded, the pinned koffi loaded, no `auth.json` or OpenCode config file, and no change under
-  the real home's OpenCode, Bun and npm folders.
-- The OpenCode cases need the network: npm installs `opencode-ai`, and OpenCode installs its own
-  `@opencode-ai/plugin` and fetches its models.dev catalog on start.
+  and calls the service with a context of its own that records what is registered and sends requests through the hook.
+- `test/takeover.test.ts` runs a bare plugin, with nothing of ours in it, inside the real OpenCode: its `http.request`
+  hook answers the request and a local server at the provider's base URL counts none.
+- `test/opencode.test.ts` writes the in-process entry into an isolated OpenCode home and runs `opencode models` and
+  `opencode run` against the test provider, one OpenCode after another and two at once, asserting no OpenCode process
+  left, no JavaScript listen after the entry loaded, the pinned koffi loaded, no `auth.json` or OpenCode config file, and
+  nothing of the run under the real home's OpenCode and Bun folders.
+- `test/opencode-version.json` pins the oldest OpenCode supported, which every system tests, and the newest, which Linux
+  tests as well. Vitest's global setup installs them once into `node_modules/.cache/opencode`, which needs the network.
+- Every OpenCode run is `--standalone`, since otherwise it joins or starts the user's shared server on its fixed port,
+  and reaches nothing but this machine: every other address goes to a proxy that is not there.
 
 The siblings are pinned in `repo.json` under `siblings/`, each nested one at the path its parent's build reads:
 `typescript` with its `core`, `standard` and `conformance`, `forebay-library` with its `library`, `core`, `standard`

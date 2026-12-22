@@ -99,14 +99,17 @@ async function served(proxy: Proxy, request: Request, outlet: Outlet): Promise<v
   }
 }
 
-/** The `fetch` OpenCode's model client sends every request through, answering each in this process. */
-export function proxyFetch(proxy: Proxy): (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> {
-  return (input, init) => {
-    const request = new Request(input, init);
-    const outlet = new Outlet(request.signal);
-    void served(proxy, request, outlet).finally(() => {
-      if (!outlet.headersSent) outlet.destroy();
-    });
-    return outlet.response;
-  };
+/** One request being answered: the Response it settles with, and when nothing of it runs any more. */
+export interface Answer {
+  readonly response: Promise<Response>;
+  readonly finished: Promise<void>;
+}
+
+/** Answers a request of OpenCode's model client in this process, ended early once `signal` aborts. */
+export function answered(proxy: Proxy, request: Request, signal: AbortSignal): Answer {
+  const outlet = new Outlet(signal);
+  const finished = served(proxy, request, outlet).finally(() => {
+    if (!outlet.headersSent) outlet.destroy();
+  });
+  return { response: outlet.response, finished };
 }

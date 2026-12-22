@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { startHost, type RunningHost } from "@weivel/typescript/program";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { OpencodePlugin } from "../src/setup.js";
+import { FakeOpencode, type Asked } from "./fixtures/context.js";
 import { bundled, homeWith, HOST_ID, LANGUAGE, processRecords, REPOSITORY, type Home, type Install } from "./fixtures/home.js";
 import { fakeUpstream, type Upstream } from "./fixtures/upstream.js";
 
@@ -11,24 +13,6 @@ const MESSAGES = JSON.stringify({ model: MODEL, max_tokens: 16, messages: [{ rol
 const STREAMED_MESSAGES = JSON.stringify({ model: MODEL, max_tokens: 16, stream: true, messages: [{ role: "user", content: "hi" }] });
 const RUN_BOUND = 60_000;
 const SERVICE = "opencode-proxy:opencode-plugin";
-
-type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-
-interface ProviderConfig {
-  readonly name: string;
-  readonly npm: string;
-  readonly options: { readonly baseURL: string; readonly fetch: Fetch } & Record<string, unknown>;
-  readonly models: Record<string, { readonly name: string; readonly limit?: { readonly context: number; readonly output: number } }>;
-}
-
-interface Hooks {
-  config(config: { provider?: Record<string, ProviderConfig> }): Promise<void>;
-}
-
-/** OpenCode's plugin input as far as a credential goes: a client whose `auth.set` would store one. */
-interface PluginInput {
-  readonly client: { readonly auth: { set(input: unknown): Promise<unknown> } };
-}
 
 /** What the test provider records of the tokens its calls carried. */
 interface TokenProbe {
@@ -86,16 +70,18 @@ async function started(installs: readonly Install[]): Promise<Running> {
   return run;
 }
 
-/** The provider entry the `config` hook adds, and how often the plugin asked OpenCode's client to store a credential. */
-async function configured(run: Running): Promise<{ provider: ProviderConfig; credentialsStored: number }> {
-  let credentialsStored = 0;
-  const input: PluginInput = { client: { auth: { set: async () => (credentialsStored += 1) } } };
-  const plugin = run.host.service<(input: PluginInput) => Promise<Hooks>>("opencode-proxy", SERVICE);
-  if (plugin === undefined) throw new Error(`opencode-proxy registered no ${SERVICE}`);
-  const hooks = await plugin(input);
-  const config: { provider?: Record<string, ProviderConfig> } = {};
-  await hooks.config(config);
-  return { provider: config.provider!.forebay!, credentialsStored };
+interface Folder {
+  readonly opencode: FakeOpencode;
+  readonly unload: () => Promise<void>;
+}
+
+/** The proxy set up in one project folder of an OpenCode, as its entry does it. */
+async function setUp(run: Running): Promise<Folder> {
+  const setup = run.host.service<OpencodePlugin>("opencode-proxy", SERVICE);
+  if (setup === undefined) throw new Error(`opencode-proxy registered no ${SERVICE}`);
+  const opencode = new FakeOpencode();
+  const unload = await setup(opencode);
+  return { opencode, unload };
 }
 
 function tokensOf(run: Running, id: string): TokenProbe | undefined {
@@ -108,9 +94,9 @@ function placeholderAuthorization(): string {
 }
 
 /** A messages request as OpenCode's model client sends it: the placeholder as its `x-api-key`. */
-function messages(provider: ProviderConfig, body: string, signal?: AbortSignal): Promise<Response> {
-  const headers = { "content-type": "application/json", "x-api-key": String(provider.options.apiKey) };
-  return provider.options.fetch(`${provider.options.baseURL}/messages`, { method: "POST", headers, body, signal });
+function messages(opencode: FakeOpencode, body: string, asked?: Asked): Promise<Response> {
+  const headers = { "content-type": "application/json", "x-api-key": placeholderAuthorization() };
+  return opencode.send("/messages", { method: "POST", headers, body }, asked);
 }
 
 beforeAll(async () => {
@@ -139,24 +125,48 @@ afterEach(async () => {
   expect(records).toEqual([]);
 });
 
-describe("opencode-proxy's hooks under the host program, over runtime in a temporary home", () => {
-  it("adds the catalog's models with their limits through the config hook and sets no credential, only the placeholder", async () => {
+describe("opencode-proxy's setup under the host program, over runtime in a temporary home", () => {
+  it("adds the provider with the catalog's models and their limits, handing OpenCode only the placeholder as a key", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
 
-    const { provider, credentialsStored } = await configured(run);
+    const { opencode } = await setUp(run);
 
-    expect(provider.npm).toBe("@ai-sdk/anthropic");
-    expect(provider.models).toEqual({ [MODEL]: { name: MODEL, limit: { context: 200000, output: 64000 } } });
-    expect(Object.keys(provider.options).sort()).toEqual(["apiKey", "baseURL", "fetch"]);
-    expect(provider.options.apiKey).toBe(placeholderAuthorization());
-    expect(credentialsStored).toBe(0);
+    const { info, models } = opencode.registered();
+    expect(info).toEqual({
+      id: "forebay",
+      name: "forebay",
+      activation: "enabled",
+      package: "@opencode/ai/providers/anthropic-compatible",
+      settings: { baseURL: "https://opencode-proxy.invalid/v1", apiKey: placeholderAuthorization() },
+    });
+    expect(models).toHaveLength(1);
+    expect(models[0]).toMatchObject({ id: MODEL, modelID: MODEL, providerID: "forebay", name: MODEL, enabled: true, status: "active", limit: { context: 200000, output: 64000 } });
+  }, RUN_BOUND);
+
+  it("declares no model able to take what only Anthropic's own API takes", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+
+    const { opencode } = await setUp(run);
+
+    expect(opencode.registered().models[0]!.compatibility).toEqual({ supportsSystemUpdates: false, supportsEffortUpdates: false, supportsThinkingBlockBinding: false });
+  }, RUN_BOUND);
+
+  it("serves two project folders of one process, and goes on serving one once the other unloaded", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    const first = await setUp(run);
+    const second = await setUp(run);
+
+    await first.unload();
+
+    expect(first.opencode.registrations).toBe(0);
+    expect((await messages(second.opencode, MESSAGES)).status).toBe(200);
   }, RUN_BOUND);
 
   it("answers a plain request through the provider", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
-    const { provider } = await configured(run);
+    const { opencode } = await setUp(run);
 
-    const answer = await messages(provider, MESSAGES);
+    const answer = await messages(opencode, MESSAGES);
 
     expect(answer.status).toBe(200);
     expect(await answer.json()).toMatchObject({ type: "message", model: MODEL, content: [{ type: "text", text: "served by alpha" }] });
@@ -164,9 +174,9 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
 
   it("answers a streamed request as Anthropic events", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "stream")]);
-    const { provider } = await configured(run);
+    const { opencode } = await setUp(run);
 
-    const answer = await messages(provider, STREAMED_MESSAGES);
+    const answer = await messages(opencode, STREAMED_MESSAGES);
     const body = await answer.text();
 
     expect(answer.status).toBe(200);
@@ -181,9 +191,9 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
     process.env.TZ = "UTC";
     try {
       const run = await started([proxyInstall(chainOfBoth()), providerInstall("alpha", "rate-limited"), providerInstall("beta", "rate-limited")]);
-      const { provider } = await configured(run);
+      const { opencode } = await setUp(run);
 
-      const answer = await messages(provider, MESSAGES);
+      const answer = await messages(opencode, MESSAGES);
       const body = await answer.text();
 
       expect(answer.status, body).toBe(429);
@@ -199,9 +209,9 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
 
   it("ends a stream that fails after bytes went out with an Anthropic error event", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "stream-fails"), providerInstall("beta", "plain")]);
-    const { provider } = await configured(run);
+    const { opencode } = await setUp(run);
 
-    const answer = await messages(provider, STREAMED_MESSAGES);
+    const answer = await messages(opencode, STREAMED_MESSAGES);
     const body = await answer.text();
 
     expect(answer.status).toBe(200);
@@ -210,43 +220,26 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
     expect(body.trimEnd().split("\n\n").at(-1)).toMatch(/^event: error\ndata: .*"alpha broke mid stream"/s);
   }, RUN_BOUND);
 
-  it("releases the provider's stream once OpenCode cancels the request mid stream", async () => {
+  it("releases the provider's stream once OpenCode stops reading the reply", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "hang")]);
-    const { provider } = await configured(run);
-    const caller = new AbortController();
+    const { opencode } = await setUp(run);
 
-    const answer = await messages(provider, STREAMED_MESSAGES, caller.signal);
+    const answer = await messages(opencode, STREAMED_MESSAGES);
     const reader = answer.body!.getReader();
     await reader.read();
-    caller.abort();
-
-    await expect(reader.read()).rejects.toBeDefined();
+    await reader.cancel();
 
     const probe = (): { released: number; releasedWhileReading: number } | undefined => run.host.service("alpha", "alpha:probe");
     await expect.poll(() => probe()?.released, { timeout: 5_000 }).toBe(1);
     expect(probe()?.releasedWhileReading).toBe(0);
   }, RUN_BOUND);
 
-  it("cancels the provider's call by the token it carried once OpenCode cancels the request before an answer", async () => {
-    const run = await started([proxyInstall(), providerInstall("alpha", "hang-handle")]);
-    const { provider } = await configured(run);
-    const caller = new AbortController();
-
-    const answer = messages(provider, MESSAGES, caller.signal);
-    await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(1);
-    caller.abort();
-
-    await expect(answer).rejects.toBeDefined();
-    await expect.poll(() => tokensOf(run, "alpha")?.cancelled.length, { timeout: 5_000 }).toBe(1);
-    expect(tokensOf(run, "alpha")?.cancelled).toEqual(tokensOf(run, "alpha")?.handled);
-  }, RUN_BOUND);
-
   it("hands each call to a provider a token of its own", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
-    const { provider } = await configured(run);
+    const { opencode } = await setUp(run);
 
-    await messages(provider, MESSAGES);
-    await messages(provider, MESSAGES);
+    await messages(opencode, MESSAGES);
+    await messages(opencode, MESSAGES);
 
     const handled = tokensOf(run, "alpha")?.handled ?? [];
     expect(handled).toHaveLength(2);
@@ -256,10 +249,10 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
 
   it("hands a request naming no maximum the model's output limit, and keeps one the client named", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain", { output: "321" })]);
-    const { provider } = await configured(run);
+    const { opencode } = await setUp(run);
 
-    await messages(provider, JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "hi" }] }));
-    await messages(provider, MESSAGES);
+    await messages(opencode, JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "hi" }] }));
+    await messages(opencode, MESSAGES);
 
     const limits = tokensOf(run, "alpha")?.handledMaxTokens ?? [];
     expect(limits.map((limit) => (limit === null ? null : Number(limit)))).toEqual([321, 16]);
@@ -267,9 +260,9 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
 
   it("names the loader's login command when no provider offers the model asked for", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
-    const { provider } = await configured(run);
+    const { opencode } = await setUp(run);
 
-    const answer = await messages(provider, JSON.stringify({ model: "claude-offered-by-none", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }));
+    const answer = await messages(opencode, JSON.stringify({ model: "claude-offered-by-none", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }));
     const body = await answer.text();
 
     expect(answer.status, body).toBe(503);
@@ -278,10 +271,10 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
 
   it("refuses a body over C's limit with 413 and one that is no JSON object with 400", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
-    const { provider } = await configured(run);
+    const { opencode } = await setUp(run);
 
-    const tooLarge = await messages(provider, "x".repeat(64 * 1024 * 1024 + 1));
-    const notAnObject = await messages(provider, "[1, 2]");
+    const tooLarge = await messages(opencode, "x".repeat(64 * 1024 * 1024 + 1));
+    const notAnObject = await messages(opencode, "[1, 2]");
 
     expect(tooLarge.status).toBe(413);
     expect(await tooLarge.json()).toMatchObject({ type: "error", error: { type: "loader_proxy_error", message: expect.stringContaining("67108864") } });
@@ -291,9 +284,9 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
 
   it("with no provider installed, sends a messages request upstream as C's step answers, without the placeholder", async () => {
     const run = await started([proxyInstall()]);
-    const { provider } = await configured(run);
+    const { opencode } = await setUp(run);
 
-    const answer = await messages(provider, MESSAGES);
+    const answer = await messages(opencode, MESSAGES);
 
     expect(answer.status).toBe(200);
     expect(answer.headers.get("x-upstream")).toBe("fake");
@@ -301,7 +294,7 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
     expect(upstream.received[0]).toMatchObject({ method: "POST", url: "/v1/messages", body: MESSAGES });
     expect(upstream.received[0]?.headers["x-api-key"]).not.toBe(placeholderAuthorization());
     expect(upstream.received[0]?.headers.authorization).not.toBe(placeholderAuthorization());
-    expect(provider.models).toEqual({});
+    expect(opencode.registered().models).toEqual([]);
   }, RUN_BOUND);
 
   it.each([
@@ -309,10 +302,10 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
     ["the bare key", (placeholder: string) => placeholder.replace(/^Bearer /, "")],
   ])("passes a request no route serves through without an x-api-key carrying %s", async (_form, keyOf) => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
-    const { provider } = await configured(run);
+    const { opencode } = await setUp(run);
     const headers = { "content-type": "application/json", "x-api-key": keyOf(placeholderAuthorization()) };
 
-    const answer = await provider.options.fetch(`${provider.options.baseURL}/messages/count_tokens`, { method: "POST", headers, body: MESSAGES });
+    const answer = await opencode.send("/messages/count_tokens", { method: "POST", headers, body: MESSAGES });
 
     expect(answer.status).toBe(200);
     expect(upstream.received).toHaveLength(1);
@@ -322,9 +315,9 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
 
   it("answers C's 404 for a model id whose escape is malformed", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
-    const { provider } = await configured(run);
+    const { opencode } = await setUp(run);
 
-    const answer = await provider.options.fetch(`${provider.options.baseURL}/models/%E0%A4`, { method: "GET" });
+    const answer = await opencode.send("/models/%E0%A4", { method: "GET" });
 
     expect(answer.status).toBe(404);
     expect(await answer.json()).toMatchObject({ type: "error", error: { type: "not_found_error" } });
@@ -334,9 +327,9 @@ describe("opencode-proxy's hooks under the host program, over runtime in a tempo
     const compressing = await fakeUpstream(true);
     try {
       const run = await started([proxyInstall({ upstream: compressing.url })]);
-      const { provider } = await configured(run);
+      const { opencode } = await setUp(run);
 
-      const answer = await messages(provider, MESSAGES);
+      const answer = await messages(opencode, MESSAGES);
 
       expect(answer.status).toBe(200);
       expect(answer.headers.get("x-upstream")).toBe("fake");

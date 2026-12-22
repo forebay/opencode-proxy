@@ -1,16 +1,14 @@
 import type { PluginContext } from "@weivel/typescript/context";
 import { Catalog } from "./catalog.js";
 import type { Proxy } from "./fetch.js";
-import { hooksOf, type Hooks } from "./hooks.js";
 import { ANTHROPIC_ENUM_NAMES, LOG_ENUM_NAMES, PROVIDER_ENUM_NAMES, ROUTING_ENUM_NAMES, type Anthropic, type Config, type Enums, type Log, type LogLine, type Provider, type Routing } from "./services.js";
 import { readSettings } from "./settings.js";
+import { setupOf, type OpencodePlugin } from "./setup.js";
 
 const PROVIDER_CAPABILITY = "forebay.provider";
 
-/** The service OpenCode's in-process entry asks for: a function from OpenCode's plugin input to its hooks. */
+/** The service OpenCode's in-process entry asks for: the `setup` of an OpenCode plugin. */
 const OPENCODE_PLUGIN_SERVICE = "opencode-proxy:opencode-plugin";
-
-export type OpencodePlugin = (input: unknown) => Promise<Hooks>;
 
 interface Running {
   readonly catalog: Catalog;
@@ -62,8 +60,7 @@ async function started(context: PluginContext): Promise<Running> {
   const providers = (): Provider[] => context.capabilities.all(providerType);
   const catalog = await Catalog.opened({ providers, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, writeLog, now: Date.now });
   const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, writeLog };
-  const plugin: OpencodePlugin = async () => hooksOf(proxy);
-  const unregister = context.services.register(context.service<OpencodePlugin>(OPENCODE_PLUGIN_SERVICE), plugin);
+  const unregister = context.services.register(context.service<OpencodePlugin>(OPENCODE_PLUGIN_SERVICE), setupOf(proxy));
   return { catalog, unregister };
 }
 
