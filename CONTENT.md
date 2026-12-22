@@ -43,9 +43,9 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
 - `src/plugin.ts`: activation; opens the catalog and registers `opencode-proxy:opencode-plugin`.
 - `src/setup.ts`: `setup`, writing C's model entries as OpenCode's models and answering each request of the hook.
 - `src/opencode.ts`: the part of OpenCode's plugin context the proxy uses, so nothing of OpenCode's is imported.
-- `src/running-requests.ts`: the requests being answered in every project folder, each ended when OpenCode tells that its
-  session was interrupted, failed or waits to ask again (OpenCode waits 5 minutes for a reply's head and tries 3 more
-  times). The hook hands over no abort signal, and only once the reply's head went back does OpenCode cancel the stream
+- `src/running-requests.ts`: the requests being answered in every project folder, each ended when OpenCode tells that
+  its session was interrupted, failed or waits to ask again (OpenCode waits 5 minutes for a reply's head and tries 3
+  more times). The hook hands over no abort signal, and only once the reply's head went back does OpenCode cancel the stream
   itself. What runs beside the execution is not ended: a title, a `generate`, and a compaction OpenCode computes ahead
   of need, which it announces with no `session.compaction.started`.
 - `src/fetch.ts`: one request: `anthropic.route_request`; the model routes are answered from the catalog's entries
@@ -99,7 +99,8 @@ out by `runtime_testing` through runtime's own writers, so its layout has one ow
   tests as well. A test file that runs OpenCode installs this system's package of each into
   `node_modules/.cache/opencode` once, which needs the network; the others need none.
 - Every OpenCode run is `--standalone`, since otherwise it joins or starts the user's shared server on its fixed port.
-  Only what needs a server that lives on starts one, on a free port and not on Windows. A run reaches nothing but this machine: every other address goes to a proxy that is not there.
+  Only what needs a server that lives on starts one, on a free port and not on Windows. A run reaches nothing but
+  this machine: every other address goes to a proxy that is not there.
 
 The siblings are pinned in `repo.json` under `siblings/`, each nested one at the path its parent's build reads:
 `typescript` with its `core`, `standard` and `conformance`, `forebay-library` with its `library`, `core`, `standard`

@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { bundled, homeWith, HOST_ID, LANGUAGE, processRecords, REPOSITORY, type Home, type Install } from "./fixtures/home.js";
-import { isolatedEnvironment, madeFolders, OPENCODE_VERSIONS, opencodeBinary, processesOf, ranOpencode, withoutCredentials, withVariables, type Ran } from "./fixtures/opencode-cli.js";
+import { installedOpencode, isolatedEnvironment, madeFolders, OPENCODE_VERSIONS, opencodeBinary, processesOf, ranOpencode, startedServer, withoutCredentials, withVariables, type Ran } from "./fixtures/opencode-cli.js";
 import { interrupterSource } from "./fixtures/interrupter.js";
 import { bundledHost, entrySource, pinnedKoffi } from "./fixtures/opencode.js";
 import { leakedFiles, realOpencodeFiles } from "./fixtures/real-home.js";
@@ -107,15 +107,28 @@ async function listedModels(version: string, within: Scratch): Promise<Ran> {
   }
 }
 
-/** What the provider recorded of a run whose session was interrupted, before the reply's head or after it. */
-async function interruptedRun(version: string, mode: string, head: boolean): Promise<string[]> {
+/** A home whose provider answers in `mode` and records its calls, with `plugins` beside the proxy's entry. */
+async function recorded(version: string, mode: string, plugins: (record: string) => Record<string, string> = () => ({})): Promise<{ within: Scratch; record: string }> {
   const folder = join(root!.base, `record-${version}-${mode}`);
   mkdirSync(folder);
   const record = join(folder, "calls.log");
   const within = await scratch({ mode, record });
-  writeFileSync(join(configDirectoryOf(within.home.base), "plugins", "interrupter.js"), interrupterSource(record, head));
-  await opencode(version, within, ["run", "--title", "interrupted", "-m", MODEL_REFERENCE, "say hi"]);
-  return linesOf(record);
+  for (const [name, source] of Object.entries(plugins(record))) writeFileSync(join(configDirectoryOf(within.home.base), "plugins", name), source);
+  return { within, record };
+}
+
+/**
+ * Asks a question in `within` and, once the provider was called, adds a plugin OpenCode loads before every other, which
+ * makes it unload and load the proxy's entry again. Answers the run, and whether that plugin was loaded while it ran.
+ */
+async function reloadedWhileAsked(version: string, within: Scratch, record: string): Promise<{ run: Ran; reloaded: boolean }> {
+  const loaded = `${record}.reloaded`;
+  const asked = opencode(version, within, ["run", "--title", "reloaded", "-m", MODEL_REFERENCE, "say hi"]);
+  await expect.poll(() => existsSync(record), { timeout: LISTED_BOUND }).toBe(true);
+  const source = `import { writeFileSync } from "node:fs";\nexport default { id: "added", setup() { writeFileSync(${JSON.stringify(loaded)}, ""); } };\n`;
+  writeFileSync(join(configDirectoryOf(within.home.base), "plugins", "a-first.js"), source);
+  const run = await asked;
+  return { run, reloaded: existsSync(loaded) };
 }
 
 /** An OpenCode plugin that records the kind of every model request and compacts the session once its first step began. */
@@ -171,6 +184,7 @@ function expectListed(listed: Ran): void {
 }
 
 beforeAll(async () => {
+  installedOpencode();
   realBefore = await realOpencodeFiles(REAL_HOME);
   root = scratchHome({ prefix: "ocp-opencode-", libraries: {}, environment: () => ({}), files: () => [] });
   hostBundle = await bundledHost(join(root.base, "weivel"));
@@ -245,15 +259,43 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
   }, RUN_BOUND);
 
   it("tells the provider that a request was interrupted before its reply began", async () => {
-    const calls = await interruptedRun(version, "hang-handle", false);
+    const { within, record } = await recorded(version, "hang-handle", (calls) => ({ "interrupter.js": interrupterSource(calls, false) }));
 
-    const token = calls[0]!.replace("handled ", "");
-    expect(calls).toEqual([`handled ${token}`, `cancelled ${token}`]);
+    await opencode(version, within, ["run", "--title", "interrupted", "-m", MODEL_REFERENCE, "say hi"]);
+
+    const [handled, ...rest] = linesOf(record);
+    expect(rest).toEqual([handled!.replace("handled", "cancelled")]);
   }, RUN_BOUND);
 
-  it("releases the provider's stream of a request interrupted while its reply ran", async () => {
-    const calls = await interruptedRun(version, "endless", true);
+  /**
+   * On a server that lives on, since a private one is killed as soon as the run is over, and not on Windows, where a
+   * developer's machine may run a server of its own.
+   */
+  it.skipIf(process.platform === "win32")("cancels and releases at once the provider's stream of a request interrupted while its reply ran", async () => {
+    const { within, record } = await recorded(version, "silent", (calls) => ({ "interrupter.js": interrupterSource(calls, true) }));
+    const server = await startedServer(opencodeBinary(version), within.project, within.env);
+    try {
+      await server.run(["run", "--title", "interrupted", "-m", MODEL_REFERENCE, "say hi"], within.project, OPENCODE_BOUND);
 
-    expect(calls).toEqual([expect.stringMatching(/^handled /), "released"]);
+      await expect.poll(() => linesOf(record), { timeout: 5_000 }).toHaveLength(3);
+      const [handled, ...rest] = linesOf(record);
+      expect(rest).toEqual([handled!.replace("handled", "cancelled"), "released"]);
+    } finally {
+      await server.stop();
+    }
+  }, RUN_BOUND);
+
+  it.each([
+    ["before its reply began", "late-handle", "served by alpha"],
+    ["while its reply runs", "paced", "whole"],
+  ])("answers in full, asking the provider once, a request whose plugin OpenCode loads again %s", async (_when, mode, answer) => {
+    const { within, record } = await recorded(version, mode);
+
+    const { run, reloaded } = await reloadedWhileAsked(version, within, record);
+
+    expect(reloaded).toBe(true);
+    expect(run.code, run.stderr).toBe(0);
+    expect(run.stdout).toContain(answer);
+    expect(linesOf(record).filter((line) => !line.startsWith("released"))).toEqual([expect.stringMatching(/^handled /)]);
   }, RUN_BOUND);
 });
