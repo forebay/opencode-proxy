@@ -135,6 +135,15 @@ model map goes under `routing.modelMap`, each slot a list of `{provider, model}`
 defaults by its dotted key, with its type, its layer (portable) and its label, which is what spisor-interface lists as
 the proxy's settings.
 
+**A model whose provider states no window is offered to OpenCode with `routing.defaultContext`**, 200,000 tokens, and the
+log names it once. No loader's step stands between, as for Claude Code, and OpenCode takes 0 as unknown, which is worse
+than a guess (observed with 2.6.6, the compacting with 2.5.1 too): it then never compacts ahead, only once the server refuses a prompt as too
+long, and never lowers the maximum it asks for to the room left. With a window it does both, compacting at
+170,000 of 200,000 tokens. So state the window of a smaller model at its provider, or set `routing.defaultContext`: a server
+that cuts a long prompt without a word is noticed by neither. `/v1/models`, which another plugin may ask for, leaves a
+size no provider stated out. `routing.defaultOutput` stands for an output limit nobody stated, since OpenCode sends that
+number as the maximum of every request, and 32,000 when it is told 0.
+
 ## Testing
 
 `npm test` builds forebay-library's `forebay_library` and spisor/library's `runtime` and test-only `runtime_testing`

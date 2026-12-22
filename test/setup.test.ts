@@ -187,7 +187,7 @@ async function readToTheFirstText(answer: Response): Promise<void> {
 }
 
 describe("opencode-proxy's setup under the host program, over runtime in a temporary home", () => {
-  it("adds the provider with the catalog's models and their limits, handing OpenCode only the placeholder as a key", async () => {
+  it("adds the provider with the catalog's models, handing OpenCode only the placeholder as a key", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
 
     const { opencode } = await setUp(run);
@@ -201,7 +201,37 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
       settings: { baseURL: "https://opencode-proxy.invalid/v1", apiKey: placeholderAuthorization() },
     });
     expect(models).toHaveLength(1);
-    expect(models[0]).toMatchObject({ id: MODEL, modelID: MODEL, providerID: "forebay", name: MODEL, enabled: true, status: "active", limit: { context: 200000, output: 64000 } });
+    expect(models[0]).toMatchObject({ id: MODEL, modelID: MODEL, providerID: "forebay", name: MODEL, enabled: true, status: "active" });
+  }, RUN_BOUND);
+
+  it.each([
+    ["200,000 tokens", {}, 200_000],
+    ["what the user set for it", { routing: { defaultContext: 128_000 } }, 128_000],
+  ])("gives OpenCode %s for a window no provider stated, naming the model once in the log, and a stated one as it is", async (_how, settings, window) => {
+    const run = await started([proxyInstall(settings), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { model: "small", context: "32768", output: "4096" })]);
+
+    const { opencode } = await setUp(run);
+
+    expect(opencode.registered().models.map(({ id, limit }) => ({ id, limit }))).toEqual([
+      { id: MODEL, limit: { context: window, output: 64_000 } },
+      { id: "small", limit: { context: 32_768, output: 4_096 } },
+    ]);
+    await setUp(run);
+    await run.host.stop();
+    expect(loggedIn(run.home).split("how large its context is").length - 1).toBe(1);
+    expect(loggedIn(run.home)).toContain(`${MODEL}: its provider does not say how large its context is, so OpenCode is told ${window} tokens`);
+  }, RUN_BOUND);
+
+  it("lists a model whose provider stated no size without one", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { model: "small", context: "32768", output: "4096" })]);
+    const { opencode } = await setUp(run);
+
+    const listed = await (await opencode.send("/models", { method: "GET" })).json();
+
+    expect(listed.data).toEqual([
+      { type: "model", id: MODEL, display_name: MODEL, created_at: expect.any(String) },
+      expect.objectContaining({ id: "small", max_input_tokens: 32_768, max_tokens: 4_096 }),
+    ]);
   }, RUN_BOUND);
 
   it("declares no model able to take what only Anthropic's own API takes", async () => {

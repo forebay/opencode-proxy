@@ -189,7 +189,8 @@ export default {
     const firstAskDelay = Number(await optionalText(config, "firstAskDelay"));
     const firstAskModel = (await optionalText(config, "firstAskModel")) ?? model;
     const output = await optionalText(config, "output");
-    const limits = output === undefined ? {} : { has_output: 1, output: Number(output) };
+    const window = await optionalText(config, "context");
+    const limits = { ...(window === undefined ? {} : { has_context: 1, context: Number(window) }), ...(output === undefined ? {} : { has_output: 1, output: Number(output) }) };
     const probe: Probe = { join: () => offer(implementation), leave: () => withdraw(implementation), released: 0, releasedWhileReading: 0, asks: 0, handled: [], cancelled: [], handledMaxTokens: [] };
     const record = await optionalText(config, "record");
     /** Writes a line another process reads: OpenCode's server holds this provider, and the test runs outside it. */
