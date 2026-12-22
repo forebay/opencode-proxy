@@ -71,12 +71,18 @@ export class Catalog {
     return this.#read();
   }
 
+  /** The snapshot as it stands, an open round not waited on: a step that needs that round answers refresh models. */
+  async standing(): Promise<Snapshot> {
+    await this.#reported(this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_READ);
+    return this.#read();
+  }
+
   /**
    * Has routing see which implementations are offered now, as a provider joins or leaves, so one that comes and goes
    * between two requests still counts as offered in this session.
    */
   noticed(): void {
-    void this.#requested(this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_READ);
+    void this.#reported(this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_READ);
   }
 
   /** The snapshot after a step found no model, once it reported NO_MODEL and waited on the round C named. */
@@ -153,18 +159,23 @@ export class Catalog {
   }
 
   async #requested(kind: number): Promise<void> {
-    if (this.#released) return;
+    await (await this.#reported(kind))?.waited;
+  }
+
+  /** Reports a request's event and does what C answers, the round it names left to its caller to wait on. */
+  async #reported(kind: number): Promise<{ readonly waited: Promise<void> } | undefined> {
+    if (this.#released) return undefined;
     let answer: CatalogEventAnswer;
     try {
       answer = await this.#event({ kind, implementations: this.#offered() });
     } catch (error) {
       this.#warn(error);
-      return;
+      return undefined;
     }
-    if (this.#released) return;
-    const waited = answer.wait_round === 0 ? undefined : this.#waitedOn(answer.wait_round);
+    if (this.#released) return undefined;
+    const waited = answer.wait_round === 0 ? Promise.resolve() : this.#waitedOn(answer.wait_round);
     this.#acted(answer);
-    await waited;
+    return { waited };
   }
 
   #event(facts: EventFacts): Promise<CatalogEventAnswer> {

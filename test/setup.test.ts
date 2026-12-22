@@ -151,16 +151,21 @@ function posted(opencode: FakeOpencode, path: string, body: string): Promise<Res
   return opencode.send(path, { method: "POST", headers: { "content-type": "application/json", "x-api-key": placeholderAuthorization() }, body });
 }
 
+function waited(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
 /** Has the provider join the host or leave it, as one does that starts or whose process ended. */
 function membership(run: Running, provider: string): { join(): void; leave(): void } {
   return run.host.service(provider, `${provider}:probe`)!;
 }
 
-/** Expects the refusal, as Anthropic's error, whose message holds `why`. */
+/** Expects the refusal, as Anthropic's error, whose message holds `why`, not to be repeated unless a provider may still answer. */
 async function expectRefused(answer: Response, why: string): Promise<void> {
   const body = await answer.text();
   expect(answer.status, body).toBe(503);
   expect(JSON.parse(body)).toMatchObject({ type: "error", error: { type: "api_error", message: expect.stringContaining(why) } });
+  expect(answer.headers.get("x-should-retry"), body).toBe(body.includes("has not answered yet") ? null : "false");
 }
 
 /** Asks for each model in turn, expecting every one refused for `why`. */
@@ -633,11 +638,14 @@ describe("what the proxy sends upstream", () => {
     expect(loggedIn(run.home).split("no provider is running").length - 1).toBe(1);
   }, RUN_BOUND);
 
-  it("is no model of a provider whose models are refused", async () => {
+  it("is no model of a provider whose models are refused, which is the user's to end after ten seconds", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "models-refused")]);
     const { opencode } = await setUp(run);
 
-    await expectEveryModelRefused(opencode, "a provider has not answered yet");
+    await expectRefused(await messages(opencode, MESSAGES), "a provider has not answered yet");
+    await waited(10_000);
+    await expectEveryModelRefused(opencode, "a provider has not answered which models it serves");
+
     expect(upstream.received).toHaveLength(0);
   }, RUN_BOUND);
 
@@ -670,6 +678,49 @@ describe("what the proxy sends upstream", () => {
     expect(count.status).toBe(200);
     expect(((await count.json()) as { input_tokens: number }).input_tokens).toBeGreaterThan(8);
     expect(loggedIn(run.home)).toContain(`the tokens of a request for ${MODEL} are estimated here`);
+    expect(upstream.received).toHaveLength(0);
+  }, RUN_BOUND);
+
+  it("is no reason to wait for a provider that has not answered when another serves the model", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { model: "other-model", modelsDelay: "1500" })]);
+    const { opencode } = await setUp(run);
+    membership(run, "beta").leave();
+    membership(run, "beta").join();
+
+    const begun = Date.now();
+    const served = await messages(opencode, MESSAGES);
+    const took = Date.now() - begun;
+
+    expect(await served.text()).toContain("served by alpha");
+    expect(took).toBeLessThan(1_000);
+  }, RUN_BOUND);
+
+  it("is a listing of models, a lookup and a body the proxy cannot read from a session with no provider and nothing mapped alone", async () => {
+    const unreadable = JSON.stringify({ model: MODEL, max_tokens: 16, messages: [{ role: "user", content: "a\u0000b" }] });
+    const asked = [["GET", "/models?limit=1000"], ["GET", `/models/${MODEL}`], ["POST", "/messages"], ["POST", "/messages/count_tokens"]] as const;
+    const send = (opencode: FakeOpencode, [method, path]: (typeof asked)[number]): Promise<Response> => (method === "GET" ? opencode.send(path, { method }) : posted(opencode, path, unreadable));
+
+    const bare = await setUp(await started([proxyInstall()]));
+    for (const what of asked) expect((await send(bare.opencode, what)).headers.get("x-upstream"), what[1]).toBe("fake");
+    const here: number[] = [];
+    for (const installs of [[proxyInstall(), providerInstall("alpha", "plain")], [proxyInstall(mapped({ sonnet: `alpha/${MODEL}` }))]]) {
+      const { opencode } = await setUp(await started(installs));
+      for (const what of asked) here.push((await send(opencode, what)).status);
+    }
+
+    expect(upstream.received.map(({ url }) => url)).toEqual(asked.map(([, path]) => `/v1${path}`));
+    expect(upstream.received[2]?.body).toBe(unreadable);
+    expect(here).toEqual([200, 200, 400, 400, 200, 404, 400, 400]);
+  }, RUN_BOUND);
+
+  it("is no body on another method and no text in a query", async () => {
+    const { opencode } = await setUp(await started([proxyInstall(), providerInstall("alpha", "plain")]));
+    const headers = { "x-api-key": placeholderAuthorization() };
+
+    const deleted = await opencode.send("/messages", { method: "DELETE", headers, body: MESSAGES });
+    const queried = await opencode.send("/messages?prompt=hi", { method: "GET", headers });
+
+    expect([deleted.status, queried.status]).toEqual([400, 400]);
     expect(upstream.received).toHaveLength(0);
   }, RUN_BOUND);
 

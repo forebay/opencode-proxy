@@ -211,7 +211,7 @@ export interface RouteAnswer {
 }
 
 export interface Anthropic {
-  route_request(input: { argument: { method: string; path: string } }): Promise<RouteAnswer>;
+  route_request(input: { argument: { method: string; path: string; has_body: number } }): Promise<RouteAnswer>;
   decode_request(input: { argument: { bytes: Uint8Array; headers: readonly Pair[] } }): Promise<DecodedRequest>;
   encode_response(input: { argument: { response: unknown } }): Promise<Body>;
   stream_encoder_open(input: Record<string, never>): Promise<Handle>;
@@ -266,8 +266,8 @@ export interface Log {
  * the names are written here: the numbers are the descriptions', which the plugin's context answers.
  */
 export const ROUTING_ENUM_NAMES = {
-  forebay_step_kind: ["FOREBAY_STEP_PASS_THROUGH", "FOREBAY_STEP_REFRESH_MODELS", "FOREBAY_STEP_CALL_PROVIDER", "FOREBAY_STEP_REPLY", "FOREBAY_STEP_END_STREAM", "FOREBAY_STEP_DONE", "FOREBAY_STEP_ESTIMATE_TOKENS"],
-  forebay_operation: ["FOREBAY_OPERATION_MESSAGE", "FOREBAY_OPERATION_COUNT_TOKENS", "FOREBAY_OPERATION_OTHER_PROMPT"],
+  forebay_step_kind: ["FOREBAY_STEP_PASS_THROUGH", "FOREBAY_STEP_REFRESH_MODELS", "FOREBAY_STEP_CALL_PROVIDER", "FOREBAY_STEP_REPLY", "FOREBAY_STEP_END_STREAM", "FOREBAY_STEP_DONE", "FOREBAY_STEP_ESTIMATE_TOKENS", "FOREBAY_STEP_ANSWER_HERE"],
+  forebay_operation: ["FOREBAY_OPERATION_MESSAGE", "FOREBAY_OPERATION_COUNT_TOKENS", "FOREBAY_OPERATION_OTHER_PROMPT", "FOREBAY_OPERATION_ANSWERED_HERE"],
   forebay_report_kind: ["FOREBAY_REPORT_RESPONSE", "FOREBAY_REPORT_STREAMED", "FOREBAY_REPORT_STREAM_FAILED", "FOREBAY_REPORT_THROWN", "FOREBAY_REPORT_FAILURE"],
   forebay_reply_kind: ["FOREBAY_REPLY_PROVIDER_FAILURE", "FOREBAY_REPLY_RATE_LIMITED"],
   forebay_failure_reason: ["FOREBAY_UPSTREAM_UNREACHABLE", "FOREBAY_REQUEST_FAILED"],

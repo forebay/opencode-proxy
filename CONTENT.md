@@ -67,10 +67,11 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   more times). The hook hands over no abort signal, and only once the reply's head went back does OpenCode cancel the
   stream itself. What runs beside the execution is not ended: a title, a `generate`, and a compaction OpenCode computes
   ahead of need, which it announces with no `session.compaction.started`.
-- `src/fetch.ts`: one request: `anthropic.route_request`; the model routes are answered from the catalog's entries
-  and `anthropic.model_listing` or `model_lookup`, a messages body and a count of tokens are decoded by
-  `anthropic.decode_request`, and every other request is walked by the operation of its route: another prompt, such as
-  a batch, or a pass-through. No arrival is asked, since no request crossed a socket.
+- `src/fetch.ts`: one request: `anthropic.route_request` with whether a body came; what the proxy answers itself, unless
+  C sends it upstream, is a listing or lookup of models, from the catalog's entries through `anthropic.model_listing` or
+  `model_lookup`, and a body C cannot read, with the reply of its decode; a messages body and a count of tokens are
+  decoded by `anthropic.decode_request`, and every other request is walked by the operation of its route: another
+  prompt, such as a batch, or a pass-through. No arrival is asked, since no request crossed a socket.
 - `src/walk.ts`: the loop, `routing.step` until it answers done, performing each step and reporting how it went;
   exhaustion is answered by `anthropic.rate_limit_reply`, never by the upstream's own 429. Each provider call carries
   a random token, and the provider's `cancel` is called with it when OpenCode gives the request up, until the call's
@@ -82,9 +83,10 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
 - `src/pass-through.ts`: `routing.pass_through` and `reply_headers`, the answer reported rewritten since `fetch`
   decodes a compressed body itself, and `routing.failure` for an unreachable upstream.
 - `src/catalog.ts`: the providers' models, kept by forebay-library's catalog object; it performs the asks and sets the
-  timers C names and parks each request on the round C names. It tells `setup` when the models changed, which asks
-  OpenCode to `reload` its providers, since OpenCode's server runs for days. It reports a provider that joins or leaves
-  at once, so one that comes and goes between two requests counts too.
+  timers C names and parks each request that waits on the round C names. A listing waits for an open round; any other
+  request reads the catalog as it stands and waits only when a step answers refresh models. It tells `setup` when the
+  models changed, which asks OpenCode to `reload` its providers, since OpenCode's server runs for days. It reports a
+  provider that joins or leaves at once, so one that comes and goes between two requests counts too.
 - `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`, and the settings file C names to the
   user from its `settings_file`.
 - `src/zone.ts`: the machine's zone offset and its en-US and en-GB short names at an instant, from `Intl`; C chooses
@@ -99,13 +101,19 @@ answers.
 | the provider that would serve the model | nothing mapped | the model, or any other, mapped |
 | --- | --- | --- |
 | runs | served by it | served by the slot's, or by the default |
-| has not answered which models it serves, or its answer was refused | waits for the round, then 503 "has not answered yet" | the same, naming it |
+| has not answered which models it serves, or its answer was refused | waits for the round, then 503 "has not answered yet", and 10 s after it was first asked "has not answered" | the same, naming it |
 | ran in this session and left | 503 "is not running", naming it | the same |
 | was never offered in this session | the upstream | 503 "is not running", naming it |
 
 A count of tokens is answered as its message would be, but for a model that is served with an estimate made here, which
-the log says; a batch and any other prompt is a 400 but in that one case; a map that cannot be read makes all of them a
-503 saying why. A doubled or trailing slash and an escape in the path name the same request.
+the log says; a batch and any other prompt is a 400 but in that one case, and so is every other request that came with a
+body but the few writes `route_request` lets pass; a map that cannot be read makes all of them a 503 saying why. In that
+one case `/v1/models`, a lookup and a body C cannot read go upstream too, as without the proxy. A doubled or trailing
+slash and an escape in the path name the same request.
+
+OpenCode asks again after a 503 up to 10 times, telling the reason only as a retry, so each 503 carries
+`x-should-retry: false` but "has not answered yet", which another try may end. OpenCode then ends the turn at once with
+the reason as its error, whatever the status, and `test/opencode.test.ts` holds it to that.
 
 ## Configuration
 

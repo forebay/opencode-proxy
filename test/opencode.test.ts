@@ -37,9 +37,9 @@ let proxyBundle: string;
 let providerBundle: string;
 const scratches: Scratch[] = [];
 
-function proxyInstall(): Install {
+function proxyInstall(settings: Record<string, unknown>): Install {
   const manifest = JSON.parse(readFileSync(join(REPOSITORY, "plugin.json"), "utf8"));
-  return { manifest, bundle: proxyBundle, settings: {} };
+  return { manifest, bundle: proxyBundle, settings };
 }
 
 function providerInstall(id: string, settings: Record<string, unknown>): Install {
@@ -57,6 +57,16 @@ function providerInstall(id: string, settings: Record<string, unknown>): Install
   return { manifest, bundle: providerBundle, settings: { mode: "as-asked", name: id, model: MODEL, ...settings } };
 }
 
+/** A plugin of OpenCode's that writes the kind of every request to the proxy's provider into `file`, each on a line. */
+function requestCounterSource(file: string): string {
+  return `import { appendFileSync } from "node:fs";
+export default {
+  id: "request-counter",
+  setup: (context) => context.session.hook("http.request", ({ kind }) => appendFileSync(${JSON.stringify(file)}, kind + "\\n"), { providerID: "forebay" }).then(() => undefined),
+};
+`;
+}
+
 function opencodeFolder(base: string): string {
   return join(base, "opencode");
 }
@@ -65,9 +75,9 @@ function configDirectoryOf(base: string): string {
   return join(opencodeFolder(base), "config-dir");
 }
 
-/** A runtime home with the proxy and one test provider installed, and OpenCode's folders isolated under it. */
-async function scratch(provider: Record<string, unknown> = {}): Promise<Scratch> {
-  const home = await homeWith([proxyInstall(), providerInstall("alpha", provider)], (base) => isolatedEnvironment(opencodeFolder(base), configDirectoryOf(base)));
+/** A runtime home with the proxy under `settings` and one test provider installed, and OpenCode's folders isolated under it. */
+async function scratch(provider: Record<string, unknown> = {}, settings: Record<string, unknown> = {}): Promise<Scratch> {
+  const home = await homeWith([proxyInstall(settings), providerInstall("alpha", provider)], (base) => isolatedEnvironment(opencodeFolder(base), configDirectoryOf(base)));
   const opencode = opencodeFolder(home.base);
   const configDirectory = configDirectoryOf(home.base);
   const project = join(opencode, "project");
@@ -256,6 +266,17 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
     expect(run.code).toBe(1);
     expect(run.stderr).toMatch(/usage limit · resets/);
     expect(linesOf(record)).toHaveLength(1);
+  }, RUN_BOUND);
+
+  it("ends at once with the reason when only the user can end what is wrong, never asking again", async () => {
+    const within = await scratch({}, { routing: { modelMap: { sonnet: [{ provider: "gone", model: "m" }] } } });
+    const asked = join(within.opencode, "asked.log");
+    writeFileSync(join(configDirectoryOf(within.home.base), "plugins", "a-counter.js"), requestCounterSource(asked));
+
+    const run = await opencode(version, within, ["run", "--title", "refused", "-m", MODEL_REFERENCE, "say hi"]);
+
+    expect(run.stderr).toContain("the provider gone is not running");
+    expect(readFileSync(asked, "utf8").trim().split("\n")).toEqual(["primary"]);
   }, RUN_BOUND);
 
   it("tells the provider that a request was interrupted before its reply began", async () => {
