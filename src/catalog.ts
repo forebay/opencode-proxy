@@ -8,7 +8,8 @@ export interface Snapshot {
   readonly byName: ReadonlyMap<string, Provider>;
   readonly catalog: readonly CatalogProvider[];
   readonly slots: readonly Slot[];
-  readonly entries: readonly CatalogModel[];
+  /** The models as a listing tells them. */
+  readonly listed: readonly CatalogModel[];
 }
 
 export interface CatalogOptions {
@@ -37,6 +38,22 @@ function timerKey(kind: number, round: number): string {
   return `${kind}:${round}`;
 }
 
+/** Each model as the first provider that offers it stated it, by its id, as C's entries take the first. */
+function statedModels(providers: readonly CatalogProvider[]): Map<string, CatalogModel> {
+  const stated = new Map<string, CatalogModel>();
+  for (const model of providers.flatMap(({ models }) => models ?? [])) if (!stated.has(model.id)) stated.set(model.id, model);
+  return stated;
+}
+
+/** C's entries as a listing tells them, a size its provider did not state left out, since C fills in the settings'. */
+function listedModels(entries: readonly CatalogModel[], stated: ReadonlyMap<string, CatalogModel>): CatalogModel[] {
+  return entries.map((entry) => ({
+    ...entry,
+    has_context: Number(stated.get(entry.id)?.context) > 0 ? 1 : 0,
+    has_output: stated.get(entry.id)?.has_output === 1 ? 1 : 0,
+  }));
+}
+
 /**
  * The providers' models, kept by forebay-library's catalog object: this performs the asks it names, sets and clears
  * the timers it names and parks each request on the round it names until it lists that round as released.
@@ -48,6 +65,7 @@ export class Catalog {
   readonly #parked = new Map<number, (() => void)[]>();
   readonly #names = new WeakMap<Provider, string>();
   readonly #listeners = new Set<() => void>();
+  readonly #assumed = new Set<string>();
   #entries: readonly CatalogModel[] = [];
   #byName = new Map<string, Provider>();
   #named = 0;
@@ -91,7 +109,7 @@ export class Catalog {
     return this.#read();
   }
 
-  /** The models as they were last read. */
+  /** The models as they were last read, the settings' sizes standing in for those no provider stated. */
   get entries(): readonly CatalogModel[] {
     return this.#entries;
   }
@@ -134,20 +152,31 @@ export class Catalog {
   async #read(): Promise<Snapshot> {
     if (this.#released) throw new Error("the catalog was released, so the proxy is stopping");
     const read = await this.#options.routing.catalog_read({ argument: { catalog: this.#handle } });
-    this.#keep(read.entries);
+    const listed = listedModels(read.entries, statedModels(read.providers));
+    this.#keep(read.entries, listed);
     const names = read.providers.map((answer) => answer.provider);
     const byName = new Map<string, Provider>();
     read.implementations.forEach((implementation, index) => {
       const provider = this.#byName.get(implementation);
       if (provider !== undefined) byName.set(names[index]!, provider);
     });
-    return { names, byName, catalog: read.providers, slots: read.slots, entries: read.entries };
+    return { names, byName, catalog: read.providers, slots: read.slots, listed };
   }
 
-  #keep(entries: readonly CatalogModel[]): void {
+  #keep(entries: readonly CatalogModel[], listed: readonly CatalogModel[]): void {
+    this.#warnOfAssumedWindows(entries, listed);
     if (isDeepStrictEqual(entries, this.#entries)) return;
     this.#entries = entries;
     for (const listener of this.#listeners) listener();
+  }
+
+  /** Logs once of each model that the window OpenCode is told is the setting's. */
+  #warnOfAssumedWindows(entries: readonly CatalogModel[], listed: readonly CatalogModel[]): void {
+    entries.forEach(({ id, context }, index) => {
+      if (listed[index]!.has_context === 1 || this.#assumed.has(id)) return;
+      this.#assumed.add(id);
+      this.#warn(`${id}: its provider does not say how large its context is, so OpenCode is told ${context} tokens, the setting routing.defaultContext`);
+    });
   }
 
   /** Performs what an event no request waits on answered, then reads the models, so a change is told without a request. */

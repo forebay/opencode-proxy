@@ -39,9 +39,9 @@ function modelIdOf(lookup: string): string {
   }
 }
 
-async function models(proxy: Proxy, outlet: Outlet, lookup: string | undefined, entries: readonly CatalogModel[]): Promise<void> {
-  if (lookup === undefined) written(outlet, await proxy.anthropic.model_listing({ argument: { models: entries } }));
-  else written(outlet, await proxy.anthropic.model_lookup({ argument: { models: entries, id: modelIdOf(lookup) } }));
+async function models(proxy: Proxy, outlet: Outlet, lookup: string | undefined, listed: readonly CatalogModel[]): Promise<void> {
+  if (lookup === undefined) written(outlet, await proxy.anthropic.model_listing({ argument: { models: listed } }));
+  else written(outlet, await proxy.anthropic.model_lookup({ argument: { models: listed, id: modelIdOf(lookup) } }));
 }
 
 /** A request the proxy answers itself, unless C sends it upstream as it came. */
@@ -64,8 +64,8 @@ async function walkedOf(proxy: Proxy, { kind: route, model_id }: RouteAnswer, re
   const operations = proxy.enums.routing.forebay_operation;
   if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MESSAGES) return decoded(proxy, request, body, outlet, operations.FOREBAY_OPERATION_MESSAGE);
   if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_COUNT_TOKENS) return decoded(proxy, request, body, outlet, operations.FOREBAY_OPERATION_COUNT_TOKENS);
-  if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MODEL_LIST) return answeredHere(proxy, request, (entries) => models(proxy, outlet, undefined, entries));
-  if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MODEL_LOOKUP) return answeredHere(proxy, request, (entries) => models(proxy, outlet, model_id!, entries));
+  if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MODEL_LIST) return answeredHere(proxy, request, (listed) => models(proxy, outlet, undefined, listed));
+  if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MODEL_LOOKUP) return answeredHere(proxy, request, (listed) => models(proxy, outlet, model_id!, listed));
   const carriesPrompt = route === kinds.FOREBAY_ANTHROPIC_ROUTE_OTHER_PROMPT;
   return { headers: pairsOf(request.headers), model: null, passThrough: !carriesPrompt, operation: carriesPrompt ? operations.FOREBAY_OPERATION_OTHER_PROMPT : operations.FOREBAY_OPERATION_MESSAGE };
 }
