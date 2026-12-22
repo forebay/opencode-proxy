@@ -59,7 +59,7 @@ async function started(context: PluginContext): Promise<Running> {
   const limits = await routing.limits({});
   const providers = (): Provider[] => context.capabilities.all(providerType);
   const catalog = await Catalog.opened({ providers, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, writeLog, now: Date.now });
-  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, writeLog };
+  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, writeLog, warn: (message) => writeLog([{ level: enums.routing.forebay_log_level.FOREBAY_LOG_WARN, message }]) };
   const unregister = context.services.register(context.service<OpencodePlugin>(OPENCODE_PLUGIN_SERVICE), setupOf(proxy));
   return { catalog, unregister };
 }

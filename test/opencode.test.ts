@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
@@ -41,7 +41,7 @@ function proxyInstall(): Install {
   return { manifest, bundle: proxyBundle, settings: {} };
 }
 
-function providerInstall(id: string): Install {
+function providerInstall(id: string, settings: Record<string, unknown>): Install {
   const manifest = {
     api: 1,
     importName: id,
@@ -53,7 +53,7 @@ function providerInstall(id: string): Install {
     services: { consumes: ["weivel.config"], provides: [`${id}:probe`] },
     config: { defaults: {} },
   };
-  return { manifest, bundle: providerBundle, settings: { mode: "as-asked", name: id, model: MODEL } };
+  return { manifest, bundle: providerBundle, settings: { mode: "as-asked", name: id, model: MODEL, ...settings } };
 }
 
 function opencodeFolder(base: string): string {
@@ -65,8 +65,8 @@ function configDirectoryOf(base: string): string {
 }
 
 /** A runtime home with the proxy and one test provider installed, and OpenCode's folders isolated under it. */
-async function scratch(): Promise<Scratch> {
-  const home = await homeWith([proxyInstall(), providerInstall("alpha")], (base) => isolatedEnvironment(opencodeFolder(base), configDirectoryOf(base)));
+async function scratch(provider: Record<string, unknown> = {}): Promise<Scratch> {
+  const home = await homeWith([proxyInstall(), providerInstall("alpha", provider)], (base) => isolatedEnvironment(opencodeFolder(base), configDirectoryOf(base)));
   const opencode = opencodeFolder(home.base);
   const configDirectory = configDirectoryOf(home.base);
   const project = join(opencode, "project");
@@ -104,6 +104,39 @@ async function listedModels(version: string, within: Scratch): Promise<Ran> {
     const listed = await opencode(version, within, ["models"]);
     if (listed.stdout.includes(MODEL_REFERENCE) || Date.now() > until) return listed;
   }
+}
+
+/**
+ * An OpenCode plugin that interrupts the session it sees running once `record` holds a call to the provider and, when
+ * `head` is set, the reply's first text reached OpenCode.
+ */
+function interrupterSource(record: string, head: boolean): string {
+  return `import { existsSync, readFileSync } from "node:fs";
+const called = () => existsSync(${JSON.stringify(record)}) && readFileSync(${JSON.stringify(record)}, "utf8").includes("handled");
+export default {
+  id: "interrupter",
+  setup(ctx) {
+    void (async () => {
+      for await (const event of ctx.event.subscribe({ types: [${head ? '"session.text.delta"' : '"session.execution.started"'}] })) {
+        while (!called()) await new Promise((resolve) => setTimeout(resolve, 50));
+        await ctx.session.interrupt({ sessionID: event.data.sessionID });
+        return;
+      }
+    })();
+  },
+};
+`;
+}
+
+/** What the provider recorded of a run whose session was interrupted, before the reply's head or after it. */
+async function interruptedRun(version: string, mode: string, head: boolean): Promise<string[]> {
+  const folder = join(root!.base, `record-${version}-${mode}`);
+  mkdirSync(folder);
+  const record = join(folder, "calls.log");
+  const within = await scratch({ mode, record });
+  writeFileSync(join(configDirectoryOf(within.home.base), "plugins", "interrupter.js"), interrupterSource(record, head));
+  await opencode(version, within, ["run", "--title", "interrupted", "-m", MODEL_REFERENCE, "say hi"]);
+  return readFileSync(record, "utf8").trim().split("\n");
 }
 
 /** Every file under `directory` whose name is `name`. */
@@ -174,5 +207,18 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
     await expectIsolated(version, within);
     expectListed(warmed);
     both.forEach(expectServed);
+  }, RUN_BOUND);
+
+  it("tells the provider that a request was interrupted before its reply began", async () => {
+    const calls = await interruptedRun(version, "hang-handle", false);
+
+    const token = calls[0]!.replace("handled ", "");
+    expect(calls).toEqual([`handled ${token}`, `cancelled ${token}`]);
+  }, RUN_BOUND);
+
+  it("releases the provider's stream of a request interrupted while its reply ran", async () => {
+    const calls = await interruptedRun(version, "endless", true);
+
+    expect(calls).toEqual([expect.stringMatching(/^handled /), "released"]);
   }, RUN_BOUND);
 });

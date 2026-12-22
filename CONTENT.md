@@ -37,6 +37,10 @@ no hook, so it goes to the provider's base URL, which no server answers, and fai
 - `src/plugin.ts`: activation; opens the catalog and registers `opencode-proxy:opencode-plugin`.
 - `src/setup.ts`: `setup`, writing C's model entries as OpenCode's models and answering each request of the hook.
 - `src/opencode.ts`: the part of OpenCode's plugin context the proxy uses, so nothing of OpenCode's is imported.
+- `src/running-requests.ts`: the requests being answered, each ended when OpenCode's `session.execution.interrupted`
+  event names its session or its project folder unloads. The hook hands over no abort signal, and only once the reply's
+  head went back does OpenCode cancel the stream itself. A title or a `generate` is not ended, since it runs beside the
+  execution.
 - `src/fetch.ts`: one request: `anthropic.route_request`; the model routes are answered from the catalog's entries
   and `anthropic.model_listing` or `model_lookup`, a messages body is decoded by `anthropic.decode_request`, and every
   other request is walked as a pass-through. No arrival is asked, since no request crossed a socket.
@@ -78,7 +82,7 @@ out by `runtime_testing` through runtime's own writers, so its layout has one ow
 - `test/takeover.test.ts` runs a bare plugin, with nothing of ours in it, inside the real OpenCode: its `http.request`
   hook answers the request and a local server at the provider's base URL counts none.
 - `test/opencode.test.ts` writes the in-process entry into an isolated OpenCode home and runs `opencode models` and
-  `opencode run` against the test provider, one OpenCode after another and two at once, asserting no OpenCode process
+  `opencode run` against the test provider, one OpenCode after another, two at once and one interrupted, asserting no OpenCode process
   left, no JavaScript listen after the entry loaded, the pinned koffi loaded, no `auth.json` or OpenCode config file, and
   nothing of the run under the real home's OpenCode and Bun folders.
 - `test/opencode-version.json` pins the oldest OpenCode supported, which every system tests, and the newest, which Linux

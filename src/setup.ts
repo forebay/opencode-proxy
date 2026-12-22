@@ -1,5 +1,7 @@
+import { messageOf } from "./error-message.js";
 import { answered, type Proxy } from "./fetch.js";
-import type { HttpRequestEvent, ModelInfo, OpencodeContext, ProviderEditor } from "./opencode.js";
+import type { ModelInfo, OpencodeContext } from "./opencode.js";
+import { RunningRequests } from "./running-requests.js";
 import type { CatalogModel } from "./services.js";
 
 /** OpenCode's own client for a host that speaks the wire `anthropic` decodes. */
@@ -31,6 +33,15 @@ function modelOf(entry: CatalogModel, providerID: string): ModelInfo {
   };
 }
 
+/** Ends the requests of each interrupted execution, until `signal` aborts. */
+async function heardInterrupts(proxy: Proxy, context: OpencodeContext, running: RunningRequests, signal: AbortSignal): Promise<void> {
+  try {
+    for await (const event of context.event.subscribe({ types: ["session.execution.interrupted"], signal })) running.interrupted(event);
+  } catch (error) {
+    if (!signal.aborted) proxy.warn(`an interrupted request may now run on: OpenCode's events ended: ${messageOf(error)}`);
+  }
+}
+
 /**
  * The plugin OpenCode runs: it adds the provider whose models are the catalog's entries and answers every request to
  * it in this process. The only key it hands OpenCode's model client is the configured placeholder, which the model
@@ -42,17 +53,22 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
   const info = { id: providerID, name: String(providerName), activation: "enabled", package: ANTHROPIC_CLIENT, settings: { baseURL, apiKey: proxy.settings.placeholderAuthorization } } as const;
   return async (context) => {
     const { entries } = await proxy.catalog.current();
-    const provider = await context.provider.transform((editor: ProviderEditor) => editor.add({ info, models: entries.map((entry) => modelOf(entry, providerID)) }));
+    const running = new RunningRequests();
+    const unloaded = new AbortController();
+    const provider = await context.provider.transform((editor) => editor.add({ info, models: entries.map((entry) => modelOf(entry, providerID)) }));
     const requests = await context.session.hook(
       "http.request",
-      async (event: HttpRequestEvent) => {
-        event.response = await answered(proxy, event.request, new AbortController().signal).response;
+      async (event) => {
+        event.response = await running.during(event, (signal) => answered(proxy, event.request, signal));
       },
       { providerID },
     );
+    void heardInterrupts(proxy, context, running, unloaded.signal);
     return async () => {
+      unloaded.abort();
       await requests.dispose();
       await provider.dispose();
+      running.endAll();
     };
   };
 }

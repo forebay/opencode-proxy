@@ -1,3 +1,5 @@
+import { appendFileSync } from "node:fs";
+
 interface SettingAnswer {
   readonly value: { readonly kind: number; readonly text: string | null };
 }
@@ -18,6 +20,8 @@ interface Stream {
   readonly events: object[];
   readonly failure: string | undefined;
   readonly hangMilliseconds: number;
+  /** An endless stream repeats its last event after each wait, so only a release ends it. */
+  readonly endless: boolean;
   reading: boolean;
 }
 
@@ -77,8 +81,8 @@ function streamed(model: string, text: string): object[] {
   ];
 }
 
-function stream(events: object[], failure: string | undefined, hangMilliseconds = 0): object {
-  return { kind: STREAM, stream: { events, failure, hangMilliseconds, reading: false } satisfies Stream };
+function stream(events: object[], failure: string | undefined, hangMilliseconds = 0, endless = false): object {
+  return { kind: STREAM, stream: { events, failure, hangMilliseconds, endless, reading: false } satisfies Stream };
 }
 
 function handled(mode: string, name: string, request: { model: string; stream?: number }): object {
@@ -97,6 +101,7 @@ function handled(mode: string, name: string, request: { model: string; stream?: 
   if (mode === "stream") return stream(streamed(request.model, `streamed by ${name}`), undefined);
   if (mode === "stream-fails-first") return stream([], `${name} broke before its first event`);
   if (mode === "hang") return stream(streamed(request.model, "first").slice(0, 3), undefined, 500);
+  if (mode === "endless") return stream(streamed(request.model, "again ").slice(0, 3), undefined, 200, true);
   return stream(streamed(request.model, "partial").slice(0, 3), `${name} broke mid stream`);
 }
 
@@ -121,11 +126,12 @@ function cancelledCall(running: Map<bigint, () => void>, token: bigint): Promise
 /** @implNote A hanging stream's last `next` settles on its own after its wait, as a provider bounds its upstream wait. */
 async function next(input: { stream: Stream }): Promise<object> {
   const { stream } = input;
-  const event = stream.events.shift();
+  const event = stream.endless && stream.events.length === 1 ? undefined : stream.events.shift();
   if (event !== undefined) return { kind: EVENT, event };
   stream.reading = true;
   await waited(stream.hangMilliseconds);
   stream.reading = false;
+  if (stream.endless) return { kind: EVENT, event: stream.events[0] };
   return stream.failure === undefined ? { kind: END } : { kind: STREAM_FAILED, failure: stream.failure };
 }
 
@@ -143,6 +149,9 @@ export default {
     const output = await optionalText(config, "output");
     const limits = output === undefined ? {} : { has_output: 1, output: Number(output) };
     const probe: Probe = { released: 0, releasedWhileReading: 0, asks: 0, handled: [], cancelled: [], handledMaxTokens: [] };
+    const record = await optionalText(config, "record");
+    /** Writes a line another process reads: OpenCode's server holds this provider, and the test runs outside it. */
+    const recorded = (what: string): void => (record === undefined ? undefined : appendFileSync(record, `${what}\n`));
     const running = new Map<bigint, () => void>();
     let asks = 0;
     context.services.register(context.service(`${name}:probe`), probe);
@@ -162,6 +171,7 @@ export default {
       async handle(input: HandleInput) {
         const { request, token } = input.argument;
         probe.handled.push(token);
+        recorded(`handled ${token}`);
         probe.handledMaxTokens.push(request.has_max_tokens === 1 ? request.max_tokens ?? null : null);
         if (mode === "hang-handle") return cancelledCall(running, token);
         return handled(mode, name, request);
@@ -172,11 +182,13 @@ export default {
         if (end === undefined) return;
         running.delete(token);
         probe.cancelled.push(token);
+        recorded(`cancelled ${token}`);
         end();
       },
       next,
       release_stream(input: { stream: Stream }) {
         probe.released += 1;
+        recorded("released");
         if (input.stream.reading) probe.releasedWhileReading += 1;
       },
     });

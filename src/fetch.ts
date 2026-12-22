@@ -14,6 +14,8 @@ export interface Proxy {
   readonly limits: LimitsAnswer;
   readonly catalog: Catalog;
   readonly writeLog: (lines: readonly LogLine[]) => void;
+  /** Logs a warning of the plugin's own. */
+  readonly warn: (message: string) => void;
 }
 
 function written(outlet: Outlet, body: Body): void {

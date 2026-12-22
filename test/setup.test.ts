@@ -234,6 +234,41 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     expect(probe()?.releasedWhileReading).toBe(0);
   }, RUN_BOUND);
 
+  it("cancels the provider's call by the token it carried once OpenCode interrupts the session before an answer", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "hang-handle")]);
+    const { opencode } = await setUp(run);
+
+    const answer = messages(opencode, MESSAGES);
+    await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(1);
+    opencode.interrupt("ses_test", Date.now());
+
+    await expect(answer).rejects.toMatchObject({ name: "AbortError" });
+    await expect.poll(() => tokensOf(run, "alpha")?.cancelled.length, { timeout: 5_000 }).toBe(1);
+    expect(tokensOf(run, "alpha")?.cancelled).toEqual(tokensOf(run, "alpha")?.handled);
+  }, RUN_BOUND);
+
+  it("leaves what an interrupt does not end: another session, a title, and the session's next request", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "hang-handle")]);
+    const { opencode, unload } = await setUp(run);
+    const others = [messages(opencode, MESSAGES, { sessionID: "ses_other" }), messages(opencode, MESSAGES, { kind: "title" })];
+    const interruptedAt = Date.now() + 1;
+    await expect.poll(() => Date.now()).toBeGreaterThan(interruptedAt);
+    others.push(messages(opencode, MESSAGES));
+    const settled = Promise.allSettled(others);
+    await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(3);
+    const ended = messages(opencode, MESSAGES, { sessionID: "ses_ended" });
+    await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(4);
+
+    opencode.interrupt("ses_test", interruptedAt);
+    opencode.interrupt("ses_ended", Date.now());
+
+    await expect(ended).rejects.toMatchObject({ name: "AbortError" });
+    await expect.poll(() => tokensOf(run, "alpha")?.cancelled.length, { timeout: 5_000 }).toBe(1);
+    await unload();
+    expect((await settled).map((each) => each.status)).toEqual(["rejected", "rejected", "rejected"]);
+    await expect.poll(() => tokensOf(run, "alpha")?.cancelled.length, { timeout: 5_000 }).toBe(4);
+  }, RUN_BOUND);
+
   it("hands each call to a provider a token of its own", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
     const { opencode } = await setUp(run);
