@@ -18,9 +18,14 @@ export interface CatalogOptions {
   readonly enums: RoutingEnums;
   readonly profile: RoutingProfile;
   readonly settings: unknown;
+  /** The providers the user switched off by now, by the name each answers to be. */
+  readonly switchedOff: () => Promise<ReadonlySet<string>>;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   readonly now: () => number;
 }
+
+/** How often it is looked whether a provider that is withheld was switched on again. */
+const SWITCHED_ON_LOOK_MILLISECONDS = 2_000;
 
 type EventFacts = Omit<CatalogEventArgument, "catalog" | "now">;
 
@@ -64,8 +69,12 @@ export class Catalog {
   readonly #timers = new Map<string, NodeJS.Timeout>();
   readonly #parked = new Map<number, (() => void)[]>();
   readonly #names = new WeakMap<Provider, string>();
+  /** Which provider each implementation answered to be. */
+  readonly #answeredAs = new WeakMap<Provider, string>();
   readonly #listeners = new Set<() => void>();
   readonly #assumed = new Set<string>();
+  #withheld: ReadonlySet<string> = new Set();
+  #looking: NodeJS.Timeout | undefined;
   #entries: readonly CatalogModel[] = [];
   #byName = new Map<string, Provider>();
   #named = 0;
@@ -93,6 +102,20 @@ export class Catalog {
   async standing(): Promise<Snapshot> {
     await this.#reported(this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_READ);
     return this.#read();
+  }
+
+  /**
+   * Has routing take the providers switched off by now for ones that are not there, from the next read on.
+   * @implNote OpenCode lists models without asking for them, so one switched on again is looked for while it is withheld.
+   */
+  async withheld(): Promise<void> {
+    this.#withheld = await this.#options.switchedOff();
+    if (this.#released || this.#looking !== undefined || !this.#options.providers().some((provider) => this.#isWithheld(provider))) return;
+    this.#looking = setTimeout(() => {
+      this.#looking = undefined;
+      void this.#lookedAgain().catch((error: unknown) => this.#warn(error));
+    }, SWITCHED_ON_LOOK_MILLISECONDS);
+    this.#looking.unref();
   }
 
   /**
@@ -124,6 +147,7 @@ export class Catalog {
     if (this.#released) return;
     this.#released = true;
     this.#listeners.clear();
+    clearTimeout(this.#looking);
     for (const timer of this.#timers.values()) clearTimeout(timer);
     this.#timers.clear();
     for (const waiters of this.#parked.values()) waiters.forEach((resume) => resume());
@@ -136,7 +160,7 @@ export class Catalog {
    * @implNote Only the implementations offered now are held by name, so one that left can be collected.
    */
   #offered(): string[] {
-    const offered = this.#options.providers().map((provider) => {
+    const offered = this.#options.providers().filter((provider) => !this.#isWithheld(provider)).map((provider) => {
       let name = this.#names.get(provider);
       if (name === undefined) {
         this.#named += 1;
@@ -149,17 +173,31 @@ export class Catalog {
     return offered.map(([name]) => name);
   }
 
+  #isWithheld(provider: Provider): boolean {
+    const name = this.#answeredAs.get(provider);
+    return name !== undefined && this.#withheld.has(name);
+  }
+
+  async #lookedAgain(): Promise<void> {
+    const before = this.#withheld;
+    await this.withheld();
+    if (!this.#released && !isDeepStrictEqual(before, this.#withheld)) await this.standing();
+  }
+
   async #read(): Promise<Snapshot> {
     if (this.#released) throw new Error("the catalog was released, so the proxy is stopping");
     const read = await this.#options.routing.catalog_read({ argument: { catalog: this.#handle } });
-    const listed = listedModels(read.entries, statedModels(read.providers));
-    this.#keep(read.entries, listed);
     const names = read.providers.map((answer) => answer.provider);
     const byName = new Map<string, Provider>();
     read.implementations.forEach((implementation, index) => {
       const provider = this.#byName.get(implementation);
-      if (provider !== undefined) byName.set(names[index]!, provider);
+      if (provider === undefined) return;
+      byName.set(names[index]!, provider);
+      this.#answeredAs.set(provider, names[index]!);
     });
+    if (names.some((name) => this.#withheld.has(name))) return this.standing();
+    const listed = listedModels(read.entries, statedModels(read.providers));
+    this.#keep(read.entries, listed);
     return { names, byName, catalog: read.providers, slots: read.slots, listed };
   }
 

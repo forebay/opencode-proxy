@@ -93,12 +93,19 @@ function withoutAlphasBundle(home: Home): void {
   rmSync(home.installs.find(({ id }) => id === "alpha")!.bundle, { recursive: true });
 }
 
-/** Disables a plugin as its user does while OpenCode runs. */
+function settingsOf(home: Home): string {
+  return join(home.base, "portable", "settings.json");
+}
+
+/** Switches a plugin on or off as its user does while OpenCode runs. */
+function switched(home: Home, id: string, enabled: boolean): void {
+  const settings = JSON.parse(readFileSync(settingsOf(home), "utf8"));
+  settings.plugins[id].enabled = enabled;
+  writeFileSync(settingsOf(home), JSON.stringify(settings));
+}
+
 function disable(home: Home, id: string): void {
-  const file = join(home.base, "portable", "settings.json");
-  const settings = JSON.parse(readFileSync(file, "utf8"));
-  settings.plugins[id].enabled = false;
-  writeFileSync(file, JSON.stringify(settings));
+  switched(home, id, false);
 }
 
 /** Stops the host and starts another inside the same process, as a loader's entry does. */
@@ -585,7 +592,8 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     const body = await answer.text();
 
     expect(answer.status, body).toBe(503);
-    expect(JSON.parse(body).error.message).toContain("sign in to a provider or map the model in the interface, which opencode-loader opens, or set routing.modelMap in ");
+    expect(JSON.parse(body).error.message).toContain("sign in to a provider or map the model in the interface, which opencode-loader opens");
+    expect(body).not.toContain("routing.modelMap");
   }, RUN_BOUND);
 
   it("refuses a body over C's limit with 413 and one that is no JSON object with 400", async () => {
@@ -658,6 +666,93 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     } finally {
       await compressing.close();
     }
+  }, RUN_BOUND);
+});
+
+describe("a provider the user switches off while OpenCode runs", () => {
+  const REFUSAL = "the provider alpha is switched off, so nothing serves claude-sonnet-4-5: switch it on again or choose another model in the interface, which opencode-loader opens";
+  const text = async (opencode: FakeOpencode, body = MESSAGES): Promise<string> => (await messages(opencode, body)).text();
+
+  it("gets no prompt from that moment on in any folder, nor does the upstream, and serves at once when it is switched on again", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    const { opencode } = await setUp(run);
+    const other = await setUp(run);
+    expect(await text(opencode)).toContain("served by alpha");
+
+    disable(run.home, "alpha");
+    await askedForEverything(opencode);
+    for (const each of [opencode, other.opencode]) await expectRefused(await messages(each, MESSAGES), REFUSAL);
+    expect(await run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+    expect(tokensOf(run, "alpha")!.handled).toHaveLength(1);
+    expect(upstream.received).toEqual([]);
+
+    switched(run.home, "alpha", true);
+    expect(await text(opencode)).toContain("served by alpha");
+  }, RUN_BOUND);
+
+  it("is passed over for the next target of an order", async () => {
+    const run = await started([proxyInstall(chainOfBoth()), providerInstall("alpha", "plain"), providerInstall("beta", "plain")]);
+    const { opencode } = await setUp(run);
+    expect(await text(opencode)).toContain("served by alpha");
+    disable(run.home, "alpha");
+    expect(await text(opencode)).toContain("served by beta");
+    switched(run.home, "alpha", true);
+    expect(await text(opencode)).toContain("served by alpha");
+  }, RUN_BOUND);
+
+  it("ends an answer that is running as it is", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "hang")]);
+    const { opencode } = await setUp(run);
+    const running = await messages(opencode, STREAMED_MESSAGES);
+    disable(run.home, "alpha");
+
+    await expectRefused(await messages(opencode, STREAMED_MESSAGES), REFUSAL);
+
+    const whole = await running.text();
+    expect(whole).toContain("first");
+    expect(whole).not.toContain("error");
+  }, RUN_BOUND);
+
+  it("is not asked by a request that waited while it was switched off", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", { modelsDelay: "1500" })]);
+    const { opencode } = await setUp(run);
+    membership(run, "alpha").leave();
+    membership(run, "alpha").join();
+
+    const waiting = text(opencode);
+    await waited(500);
+    disable(run.home, "alpha");
+
+    expect(await waiting).toContain("switched off");
+    expect(tokensOf(run, "alpha")!.handled).toEqual([]);
+  }, RUN_BOUND);
+
+  it("lists its models no more once a prompt was refused, and again soon after it is switched on without another prompt", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { model: "small" })]);
+    const { opencode } = await setUp(run);
+    const listed = (): string[] => opencode.registered().models.map(({ id }) => id);
+    disable(run.home, "alpha");
+    await expectRefused(await messages(opencode, MESSAGES), REFUSAL);
+    expect(listed()).toEqual(["small"]);
+
+    switched(run.home, "alpha", true);
+
+    await vi.waitFor(() => expect(listed()).toEqual([MODEL, "small"]), { timeout: 10_000, interval: 100 });
+  }, RUN_BOUND);
+
+  it("stays as it was while the settings cannot be read, which the log says once", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    const { opencode } = await setUp(run);
+    const whole = readFileSync(settingsOf(run.home), "utf8");
+    writeFileSync(settingsOf(run.home), whole.slice(0, 20));
+    for (const answer of [await text(opencode), await text(opencode)]) expect(answer).toContain("served by alpha");
+    writeFileSync(settingsOf(run.home), whole);
+    disable(run.home, "alpha");
+    await expectRefused(await messages(opencode, MESSAGES), REFUSAL);
+    writeFileSync(settingsOf(run.home), "");
+    for (let asked = 0; asked < 2; asked += 1) await expectRefused(await messages(opencode, MESSAGES), REFUSAL);
+    await run.host.stop();
+    expect(loggedIn(run.home).match(/so every provider stays switched on or off as it was/g)).toHaveLength(2);
   }, RUN_BOUND);
 });
 

@@ -65,11 +65,25 @@ function logWriter(log: Log, enums: Enums): (lines: readonly LogLine[]) => void 
 async function planOf(session: Session): Promise<SessionPlan> {
   try {
     const { plugins } = await session.providers_of({ argument: { service: PROVIDER_CAPABILITY } });
-    return { providers: plugins.map(({ id, is_serving, is_awaited, is_next_session, reason }) => ({ id, is_serving, is_awaited, is_next_session, reason })) };
+    return { providers: plugins.map(({ id, is_serving, is_awaited, is_next_session, is_switched_off, reason }) => ({ id, is_serving, is_awaited, is_next_session, is_switched_off, reason })) };
   } catch (error) {
     const { detail, fix } = error as { detail?: string | null; fix?: string | null };
     return { providers: [], unknown: detail ?? messageOf(error), ...(fix ? { unknown_fix: fix } : {}) };
   }
+}
+
+/**
+ * Answers the providers switched off as the settings say at each call, telling the log once when they cannot be read.
+ * @implNote Until they can be read again what they last said holds, so a file cut short switches nothing.
+ */
+function switchedOffReader(session: Session, warn: (message: string) => void): () => Promise<ReadonlySet<string>> {
+  let warned: string | undefined;
+  return async () => {
+    const { ids, unread } = await session.switched_off({});
+    if (unread && unread !== warned) warn(`${unread}, so every provider stays switched on or off as it was`);
+    warned = unread ?? undefined;
+    return new Set(ids);
+  };
 }
 
 async function started(context: PluginContext): Promise<Running> {
@@ -81,12 +95,14 @@ async function started(context: PluginContext): Promise<Running> {
   const settings = await readSettings(required<Config>(context, "weivel.config"));
   const providerType = context.capability<Provider>(PROVIDER_CAPABILITY);
   const writeLog = logWriter(log, enums);
+  const warn = (message: string): void => writeLog([{ level: enums.routing.forebay_log_level.FOREBAY_LOG_WARN, message }]);
+  const switchedOff = switchedOffReader(session, warn);
   const limits = await routing.limits({});
   const providers = (): Provider[] => context.capabilities.all(providerType);
-  const catalog = await Catalog.opened({ providers, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, writeLog, now: steadyNow });
+  const catalog = await Catalog.opened({ providers, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, switchedOff, writeLog, now: steadyNow });
   if (providers().length > 0) catalog.noticed();
   const unwatch = context.capabilities.watch(providerType, () => catalog.noticed());
-  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedBy: new Map(), sessionPlan: () => planOf(session), writeLog, warn: (message) => writeLog([{ level: enums.routing.forebay_log_level.FOREBAY_LOG_WARN, message }]) };
+  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedBy: new Map(), sessionPlan: () => planOf(session), switchedOff, writeLog, warn };
   const unregister = context.services.register(context.service<OpencodePlugin>(OPENCODE_PLUGIN_SERVICE), setupOf(proxy));
   return { catalog, unregister, unwatch };
 }

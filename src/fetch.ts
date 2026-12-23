@@ -15,6 +15,7 @@ export interface Proxy {
   readonly catalog: Catalog;
   readonly servedBy: Map<string, string>;
   readonly sessionPlan: () => Promise<SessionPlan>;
+  readonly switchedOff: () => Promise<ReadonlySet<string>>;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   /** Logs a warning of the plugin's own. */
   readonly warn: (message: string) => void;
@@ -85,7 +86,7 @@ async function routed(proxy: Proxy, request: Request, outlet: Outlet): Promise<v
   const through = { routing: proxy.routing, enums: proxy.enums.routing, anthropic: proxy.anthropic, upstream, placeholderAuthorization, keyHeaders: route.key_headers ?? [], writeLog: proxy.writeLog };
   const undecoded: Undecoded = { method: request.method, url: path, headers: request.headers, body };
   const estimateTokens = async (): Promise<void> => written(outlet, await proxy.anthropic.estimate_tokens({ argument: { bytes: body } }));
-  const walker = { routing: proxy.routing, anthropic: proxy.anthropic, enums: proxy.enums, settings: proxy.settings, catalog: proxy.catalog, servedBy: proxy.servedBy, sessionPlan: proxy.sessionPlan, writeLog: proxy.writeLog, passThrough: () => passThrough(through, undecoded, outlet), estimateTokens };
+  const walker = { routing: proxy.routing, anthropic: proxy.anthropic, enums: proxy.enums, settings: proxy.settings, catalog: proxy.catalog, servedBy: proxy.servedBy, sessionPlan: proxy.sessionPlan, switchedOff: proxy.switchedOff, writeLog: proxy.writeLog, passThrough: () => passThrough(through, undecoded, outlet), estimateTokens };
   await walk(walker, walked, outlet);
 }
 
@@ -118,10 +119,10 @@ async function served(proxy: Proxy, request: Request, outlet: Outlet): Promise<v
 export async function isBare(proxy: Proxy): Promise<boolean> {
   let goesUpstream = false;
   const nothing = async (): Promise<void> => undefined;
-  const { routing, anthropic, enums, settings, catalog, writeLog, servedBy, sessionPlan } = proxy;
+  const { routing, anthropic, enums, settings, catalog, writeLog, servedBy, sessionPlan, switchedOff } = proxy;
   const passThrough = async (): Promise<void> => void (goesUpstream = true);
   const asked = { headers: [], model: null, passThrough: false, operation: enums.routing.forebay_operation.FOREBAY_OPERATION_ANSWERED_HERE, answerHere: nothing };
-  await walk({ routing, anthropic, enums, settings, catalog, writeLog, servedBy, sessionPlan, passThrough, estimateTokens: nothing }, asked, new Outlet(new AbortController().signal));
+  await walk({ routing, anthropic, enums, settings, catalog, writeLog, servedBy, sessionPlan, switchedOff, passThrough, estimateTokens: nothing }, asked, new Outlet(new AbortController().signal));
   return goesUpstream;
 }
 

@@ -16,6 +16,8 @@ export interface Walker {
   readonly servedBy: Map<string, string>;
   /** The providers the session was to run, as they stand at the call. */
   readonly sessionPlan: () => Promise<SessionPlan>;
+  /** The providers the user switched off by now, which no request is sent to. */
+  readonly switchedOff: () => Promise<ReadonlySet<string>>;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   readonly passThrough: () => Promise<void>;
   readonly estimateTokens: () => Promise<void>;
@@ -57,7 +59,6 @@ function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArg
     operation: exchange.request.operation,
     refreshed: exchange.refreshed ? 1 : 0,
     interface_command: settings.interfaceCommand,
-    settings_file: settings.settingsFile,
     ...(before === undefined ? {} : { served_by: before }),
     ...(exchange.session === undefined ? {} : { session: exchange.session }),
     ...(walk === undefined ? {} : { walk }),
@@ -117,6 +118,15 @@ function failureReport(failure: NonNullable<ProviderHandleAnswer["failure"]>, en
   const { status, headers, has_retry_after, retry_after_milliseconds } = failure;
   const given = Object.entries({ headers, has_retry_after, retry_after_milliseconds }).filter(([, value]) => value !== undefined);
   return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_FAILURE, status, now: Date.now(), ...Object.fromEntries(given) };
+}
+
+/**
+ * Calls the provider step named, unless the user switched it off since the request came.
+ * @implNote A request may have waited for a round or for another target's answer until here.
+ */
+async function calledWhileOn(exchange: Exchange, answer: StepAnswer): Promise<Report | undefined> {
+  if (!(await exchange.walker.switchedOff()).has(answer.provider!)) return called(exchange, answer);
+  return { kind: exchange.walker.enums.routing.forebay_report_kind.FOREBAY_REPORT_THROWN, message: `${answer.provider} was switched off` };
 }
 
 /**
@@ -189,7 +199,7 @@ async function performed(exchange: Exchange, answer: StepAnswer): Promise<Report
       await exchange.request.answerHere!(exchange.snapshot.listed);
       return undefined;
     case step.FOREBAY_STEP_CALL_PROVIDER:
-      return called(exchange, answer);
+      return calledWhileOn(exchange, answer);
     case step.FOREBAY_STEP_REPLY:
       await replied(exchange, answer);
       return undefined;
@@ -202,7 +212,8 @@ async function performed(exchange: Exchange, answer: StepAnswer): Promise<Report
 }
 
 /** What the first step reads: a listing waits for the round it lists, any other for one only when C says so. */
-function firstSnapshot(walker: Walker, request: Walked): Promise<Snapshot> {
+async function firstSnapshot(walker: Walker, request: Walked): Promise<Snapshot> {
+  await walker.catalog.withheld();
   return request.answerHere === undefined ? walker.catalog.standing() : walker.catalog.current();
 }
 

@@ -69,6 +69,7 @@ export interface PlannedProvider {
   readonly is_serving: number;
   readonly is_awaited: number;
   readonly is_next_session: number;
+  readonly is_switched_off: number;
   readonly reason: string;
 }
 
@@ -90,7 +91,6 @@ export interface StepArgument {
   readonly pass_through: number;
   readonly refreshed: number;
   readonly interface_command: unknown;
-  readonly settings_file: unknown;
   readonly report?: Report;
   /** A forebay_operation. */
   readonly operation: number;
@@ -273,12 +273,13 @@ export interface Provider {
 
 export interface Config {
   get_tree(input: { key: string }): Promise<unknown>;
-  settings_file(input: Record<string, never>): Promise<{ path: string } | symbol>;
 }
 
 /** runtime's `session`, one of the plugin's scope. */
 export interface Session {
   providers_of(input: { argument: { service: string } }): Promise<{ plugins: readonly PlannedProvider[] }>;
+  /** The plugins the user switched off, as the settings last said while `unread` says why they cannot be read. */
+  switched_off(input: Record<string, never>): Promise<{ ids: readonly string[]; unread?: string | null }>;
 }
 
 export interface Log {

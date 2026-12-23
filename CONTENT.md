@@ -128,8 +128,7 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   models changed, which asks OpenCode to `reload` its providers, since OpenCode's server runs for days. It reports a
   provider that joins or leaves at once, so one that comes and goes between two requests counts too. An answer
   refused on its way into C, or by it, counts as failed, so the provider is asked again after the usual pause.
-- `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`, and the settings file C names to the
-  user from its `settings_file`.
+- `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`.
 - `src/zone.ts`: the machine's zone offset and its en-US and en-GB short names at an instant, from `Intl`; C chooses
   the name a reset is given in.
 
@@ -147,9 +146,18 @@ answers and, before anything goes upstream or is refused, over what runtime's `s
 | ran in this session and left | 503 "is not running", naming it | the same |
 | was to run and is starting, late, paused or not reached yet | 503 "is not there yet", naming it and the reason | the same |
 | was to run and was given up, could not start or was left out | 503 "is not running", naming it and the reason | the same |
+| runs, but the user switched it off | 503 "is switched off", naming it and how to go on | the same, or the next target |
 | was enabled after the session began | the upstream | 503 naming it and what to do |
 | was never to run in this session | the upstream | 503 "is not running", naming it |
 | cannot be told, as the session's records cannot be read | 503 saying so | the same |
+
+A host keeps the providers it began with. **One switched off meanwhile gets no prompt from that moment**, from any
+project folder, and none goes upstream for it. Before each request, and again right before a provider is called, the
+proxy asks runtime's `session` which are off, which reads the loader's settings files and nothing else. An answer that is
+running ends as it is, and a provider switched on again serves the next request. Its models leave OpenCode's list with
+the first request after it was switched off, and are back within about 2 seconds of being switched on, since the proxy
+looks for that while one is withheld. Settings that cannot be read, as while an editor writes them, leave every
+provider as it was, and the log says so once. A provider counts as the plugin whose id it gives as its name.
 
 A count of tokens is answered as its message would be, but for a model that is served with an estimate made here, which
 the log says; a batch and any other prompt is a 400 but in that one case, and so is every other request that came with a
