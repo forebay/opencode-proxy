@@ -1,75 +1,163 @@
-The OpenCode proxy layer on top of the generic `core-proxy` engine.
-It provides `opencodeProfile` (the config filename, tier order/fallback,
-tier regex, env-var prefix, default context/output limits, and the native
-Anthropic-shaped 429 response that the engine needs) to route requests for
-OpenCode. OpenCode consumes it by pointing an `@ai-sdk/anthropic` custom
-provider's `baseURL` at the proxy, so it talks the Anthropic `/v1/messages`
-format and expects the Anthropic-shaped error body on rate limit, the same
-contract `claude-code-proxy` already serves for Claude Code.
-This is a **library repo consumed as a published npm package**, the same
-treatment as `core` / `core-auth` / `core-loader` / `core-proxy` /
-`claude-code-proxy`. Its release workflow ships `@intisy-ai/opencode-proxy`
-alongside the JVM ProxyPlugin jar.
-This project carries **no generic engine code**; the routing engine
-(`:34567` daemon, tier→provider chains, rate-limit fallback, model rewrite,
-the node↔web request adapter) lives entirely in `core-proxy`, taken here as an
-npm dependency. `opencode-proxy` only supplies the OpenCode-specific profile
-that parameterizes that engine.
+The proxy OpenCode talks to, inside OpenCode's own process. It is a weivel plugin that registers one service for
+OpenCode's plugin API and asks forebay-library's C for every decision: what a request is, how its body reads, which
+provider serves it, what to do when one fails and how each reply is written. The plugin holds only the I/O and the
+order of the calls. It opens no socket, stores no credential and writes no OpenCode file.
+
+It reaches C only through its host: it consumes the `routing` and `anthropic` services and the `forebay.provider`
+capability by id through its context, and reads its settings and writes its log through `weivel.config` and
+`weivel.log`. It never loads a library itself.
+
+## How OpenCode reaches it
+
+An in-process entry in OpenCode's plugin folder imports weivel/typescript's in-process bundle
+(`weivel-host-in-process.mjs`, with the pinned `node_modules/koffi` beside it), calls `startHost` over `runtime` with
+`<loader id> in-process`, a run that serves its own process and never claims the loader, so every OpenCode process
+hosts its own, asks
+the running host for the service `opencode-proxy:opencode-plugin` and calls it with the context OpenCode hands a
+plugin. The service is the `setup` of an OpenCode 2.x plugin: it answers the cleanup OpenCode calls when the project
+folder unloads. OpenCode is a client and a server, and a plugin runs in the server, once per project folder. The entry
+names a service id, never proxy code.
+
+`setup` adds the provider `<providerId>` through `provider.transform`: the package
+`@opencode/ai/providers/anthropic-compatible`, which is OpenCode's own client for the Anthropic wire, the catalog's
+models with their context and output limits, and as its key the placeholder authorization, without which the client
+refuses to run. Each model is declared unable to take what only Anthropic's own API takes (system messages and effort in
+the middle of a conversation, a thinking block binding), since OpenCode otherwise decides that by the model's id. A
+model takes text alone, since the catalog does not say which takes images, and a Claude model names its family, by which
+OpenCode finds the small model for a title.
+
+OpenCode unloads and loads every plugin after one that changed, so an unload ends no request: it takes the registrations
+back and answers `finished`, which settles once none of the requests runs any more, and until then the entry keeps the
+host.
+
+Every request a session makes to that provider (`primary`, `compaction`, `title` and `generate`) reaches the
+`http.request` hook, which sets the event's `response`, so OpenCode never opens a connection. OpenCode's
+documentation shows that hook only for editing a request; setting the response is in its published types and code, and
+`test/takeover.test.ts` guards it on every pinned version. No config file is edited and no credential is written.
+
+A request whose event already holds a `response` is left alone, since another plugin answered it.
+
+**Limit:** a request OpenCode makes outside a session (`ctx.experimental.generate`, which only another plugin calls)
+runs no hook, so it goes to the provider's base URL, which no server answers, and fails.
+
+**What a loader's entry works around, since OpenCode 2 offers a plugin of its server nothing better:**
+
+- OpenCode loads plugins one after another and holds every prompt until all are loaded, so the entry starts the host
+  beside it, and only a request for a model of this provider waits for it.
+- OpenCode takes another vendor's model, without a word, for a prompt whose model it does not list, unless the session
+  names it. So the entry keeps the models last offered and lists them at once, and before a prompt it lists the model
+  OpenCode would pick if it is this provider's and missing. After `opencode.providerId` changed, a model last used under
+  an earlier id is still this provider's.
+- OpenCode lays the providers the user configured over what a plugin lists. An id that is one of theirs is theirs: the
+  entry answers no request to it, lists no model under it once the host is up, and tells so on its error output.
+- OpenCode runs the hooks that stood when a request began, so the entry hands this `setup` a context of its own: it
+  passes on to the `http.request` answer registered there, and lists what is offered through the `transform`.
+- OpenCode has no message a plugin of its server could show, only a terminal's plugin has, and tells a hook's error as a
+  bare status 500. A request that cannot be served is answered with the reason as its error.
+- A server killed with its command, as a private one is on Windows, runs no plugin's cleanup, so the record of its run
+  stays until the next start, which takes it for dead.
 
 ## Structure
 
-- `src/profiles/opencode.ts`: `opencodeProfile()`, the OpenCode
-  `RoutingProfile` (config file, tier order/fallback, tier regex, env
-  prefix, default context/output, `nativeRateLimit`).
-- `src/index.ts`: the public barrel, re-exports the entire `core-proxy` API
-  plus `opencodeProfile`, so consumers import everything from one place.
-- `dist/`: compiled output (gitignored, never committed).
+- `src/plugin.ts`: activation; opens the catalog and registers `opencode-proxy:opencode-plugin`.
+- `src/setup.ts`: `setup`, writing C's model entries as OpenCode's models and answering each request of the hook.
+- `src/opencode.ts`: the part of OpenCode's plugin context the proxy uses, so nothing of OpenCode's is imported.
+- `src/running-requests.ts`: the requests being answered in every project folder, each ended when OpenCode tells that
+  its session was interrupted, failed or waits to ask again (OpenCode waits 5 minutes for a reply's head and tries 3
+  more times). The hook hands over no abort signal, and only once the reply's head went back does OpenCode cancel the
+  stream itself. What runs beside the execution is not ended: a title, a `generate`, and a compaction OpenCode computes
+  ahead of need, which it announces with no `session.compaction.started`.
+- `src/fetch.ts`: one request: `anthropic.route_request` with whether a body came; what the proxy answers itself, unless
+  C sends it upstream, is a listing or lookup of models, from the catalog's entries through `anthropic.model_listing` or
+  `model_lookup`, and a body C cannot read, with the reply of its decode; a messages body and a count of tokens are
+  decoded by `anthropic.decode_request`, and every other request is walked by the operation of its route: another
+  prompt, such as a batch, or a pass-through. No arrival is asked, since no request crossed a socket.
+- `src/walk.ts`: the loop, `routing.step` until it answers done, performing each step and reporting how it went;
+  exhaustion is answered by `anthropic.rate_limit_reply`, never by the upstream's own 429. Each provider call carries
+  a random token, and the provider's `cancel` is called with it when OpenCode gives the request up, until the call's
+  stream is released: it makes a waiting `next` answer soon, so the vendor's request ends with OpenCode's.
+- `src/relay.ts`: a provider's stream through `anthropic.stream_encode`, one encoder per provider, and the error event
+  C names when it fails after bytes went out; the stream is freed through the provider's `release_stream` when it
+  offers one, OpenCode cancelling the request included.
+- `src/outlet.ts`: the Response a request answers, whole or streamed, and the caller going away.
+- `src/pass-through.ts`: `routing.pass_through` and `reply_headers`, the answer reported rewritten since `fetch`
+  decodes a compressed body itself, and `routing.failure` for an unreachable upstream.
+- `src/catalog.ts`: the providers' models, kept by forebay-library's catalog object; it performs the asks and sets the
+  timers C names and parks each request that waits on the round C names. A listing waits for an open round; any other
+  request reads the catalog as it stands and waits only when a step answers refresh models. It tells `setup` when the
+  models changed, which asks OpenCode to `reload` its providers, since OpenCode's server runs for days. It reports a
+  provider that joins or leaves at once, so one that comes and goes between two requests counts too. An answer
+  refused on its way into C, or by it, counts as failed, so the provider is asked again after the usual pause.
+- `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`, and the settings file C names to the
+  user from its `settings_file`.
+- `src/zone.ts`: the machine's zone offset and its en-US and en-GB short names at an instant, from `Intl`; C chooses
+  the name a reset is given in.
 
-## Usage
+## What reaches the upstream
 
-```ts
-import { createProxyServer, makeDynamicResolver, opencodeProfile } from "./opencode-proxy/dist/index.js";
+A request that carries a prompt reaches it only while the user mapped no model and this session, which is as long as
+OpenCode's process holds the host, had no provider. The decision is `routing.step`'s, over the slots `catalog_read`
+answers.
 
-const profile = opencodeProfile();
-const resolveHandler = makeDynamicResolver(() =>
-  listProviders().map((p) => ({ provider: p.provider, handlerPath: p.handlerPath }))
-);
-const server = createProxyServer({ configDir, profile, port: 34567, resolveHandler });
-await server.listen();
-```
+| the provider that would serve the model | nothing mapped | the model, or any other, mapped |
+| --- | --- | --- |
+| runs | served by it | served by the slot's, or by the default |
+| has not answered which models it serves, or its answer was refused | waits for the round, then 503 "has not answered yet", and 10 s after it was first asked "has not answered" | the same, naming it |
+| ran in this session and left | 503 "is not running", naming it | the same |
+| was never offered in this session | the upstream | 503 "is not running", naming it |
 
-## Consuming it from OpenCode
+A count of tokens is answered as its message would be, but for a model that is served with an estimate made here, which
+the log says; a batch and any other prompt is a 400 but in that one case, and so is every other request that came with a
+body and every other write; a map that cannot be read makes all of them a 503 saying why. In that
+one case `/v1/models`, a lookup and a body C cannot read go upstream too, as without the proxy. A doubled or trailing
+slash and an escape in the path name the same request.
 
-Once the proxy is running (dashboard-installed sidecar, listening on
-`:34567`), OpenCode points a custom provider at it via an `@ai-sdk/anthropic`
-`baseURL` override in its config, the same pattern already used by any
-provider driver that sets `opencodeNpm: "@ai-sdk/anthropic"`:
+Of two providers that offer a model the user mapped to neither, the first in order serves it, but until it has answered
+which models it serves the other does. The log says once when a model moves (`beta served ..., which alpha served
+before`); a slot in the model map keeps it at one.
 
-```json
-{
-  "provider": {
-    "opencode-proxy": {
-      "npm": "@ai-sdk/anthropic",
-      "options": { "baseURL": "http://127.0.0.1:34567" },
-      "models": {
-        "claude-opus-4": {},
-        "claude-sonnet-4": {},
-        "claude-haiku-4": {}
-      }
-    }
-  }
-}
-```
+OpenCode asks again after a 503 up to 10 times, telling the reason only as a retry, so each 503 carries
+`x-should-retry: false` but "has not answered yet", which another try may end. OpenCode then ends the turn at once with
+the reason as its error, whatever the status, and `test/opencode.test.ts` holds it to that.
 
-Requests then flow: OpenCode → `@ai-sdk/anthropic` (Anthropic `/v1/messages`
-wire format) → this proxy on `:34567` → `core-proxy`'s tier engine (tier
-detection via `tierRegex`/`tierOrder`, rate-limit fallback across the tier's
-provider chain, and, once every model in the chain is exhausted, the
-Anthropic-shaped native 429 from `opencodeProfile`'s `nativeRateLimit`) → the
-underlying provider(s).
+## Configuration
+
+`plugin.json`'s `config.defaults` hold `upstream`, the placeholder authorization OpenCode's model client is given as
+its key, OpenCode's provider id, name and base URL, and the routing profile under `routing`: no tier pattern, so every
+provider's models are listed directly, the default limits and the login command the no-model reply names. A stored
+model map goes under `routing.modelMap`, each slot a list of `{provider, model}`. `settings` declares each of those
+defaults by its dotted key, with its type, its layer (portable) and its label, which is what spisor-interface lists as
+the proxy's settings.
 
 ## Testing
 
-`npm run build && npx vitest run` builds the nested `core-proxy` engine
-first, then this project's own `src`, then runs the `opencodeProfile` tests
-plus a barrel smoke test asserting the re-exported surface.
+`npm test` builds forebay-library's `forebay_library` and spisor/library's `runtime` and test-only `runtime_testing`
+with CMake into `native/` (`scripts/native.ts`), builds and type-checks, and runs vitest. Every temporary home is laid
+out by `runtime_testing` through runtime's own writers, so its layout has one owner in C.
+
+- `test/setup.test.ts` lays out a temporary home with the four `SPISOR_*` places under it, installs the proxy and the
+  test provider of `test/fixtures/provider/` into it, runs `runtime` under weivel/typescript's `startHost` in process,
+  and calls the service with a context of its own that records what is registered and sends requests through the hook.
+  The proxy runs there under `test/fixtures/proxy/`, whose context withdraws a provider or offers it again when a test
+  says so, as the host does with one that died or started. An upstream on this machine shows what would leak.
+- `test/running-requests.test.ts` says for each order of a request and an event which requests end, under a clock of its
+  own.
+- `test/takeover.test.ts` runs a bare plugin, with nothing of ours in it, inside the real OpenCode: its `http.request`
+  hook answers the request and a local server at the provider's base URL counts none.
+- `test/opencode.test.ts` writes the in-process entry into an isolated OpenCode home and runs `opencode models` and
+  `opencode run` against the test provider: one OpenCode after another, two at once, interrupted before and after its
+  reply began, and with the entry loaded again meanwhile. It has every kind of request OpenCode sends decoded, and a run
+  whose accounts are all limited end at once with the reset time. It asserts no OpenCode process left, no JavaScript
+  listen after the entry loaded, the pinned koffi loaded, no `auth.json` or OpenCode config file, and nothing of the run
+  under the real home's OpenCode and Bun folders.
+- `test/opencode-version.json` pins the oldest OpenCode supported, which every system tests, and the newest, which Linux
+  tests as well. A test file that runs OpenCode installs this system's package of each into
+  `node_modules/.cache/opencode` once, which needs the network; the others need none.
+- Every OpenCode run is `--standalone`, since otherwise it joins or starts the user's shared server on its fixed port.
+  Only what needs a server that lives on starts one, on a free port and not on Windows. A run reaches nothing but
+  this machine: every other address goes to a proxy that is not there.
+
+The siblings are pinned in `repo.json` under `siblings/`, each nested one at the path its parent's build reads:
+`typescript` with its `core`, `standard` and `conformance`, `forebay-library` with its `library`, `core`, `standard`
+and `c`, and `library` with its `core`, `standard` and `c`. `siblings/typescript` is installed and built first
+(`npm ci` and `npm run build` there), which needs CMake and a C compiler as the two native builds here do.

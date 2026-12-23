@@ -1,0 +1,311 @@
+import type { RequiredEnums } from "@weivel/typescript/context";
+
+/**
+ * The shapes weivel/typescript's binding gives the definitions this plugin calls: each operation one async method
+ * taking its input parameters by name and answering its answer struct without its sizes, counts and storage, a NULL
+ * text left out and a NULL array answered empty. Only the members this plugin reads or writes are named.
+ */
+
+export interface Pair {
+  readonly name: string;
+  readonly value: string;
+}
+
+export interface Handle {
+  release(): void;
+}
+
+export interface CatalogModel {
+  readonly id: string;
+  readonly name?: string | null;
+  readonly has_context?: number;
+  readonly context?: number;
+  readonly has_output?: number;
+  readonly output?: number;
+}
+
+export interface CatalogProvider {
+  readonly provider: string;
+  readonly models?: readonly CatalogModel[];
+  readonly has_ranking?: number;
+  readonly ranking?: readonly string[];
+  readonly default_model?: string | null;
+}
+
+export interface RoutingProfile {
+  readonly tier_source_provider: unknown;
+  readonly tier_order: unknown;
+  readonly tier_fallback: unknown;
+  readonly tier_regex: unknown;
+  readonly native_model_pattern: unknown;
+  readonly default_context: unknown;
+  readonly default_output: unknown;
+}
+
+export interface Slot {
+  readonly slot: string;
+  readonly chain: readonly unknown[];
+}
+
+export interface LogLine {
+  readonly level: number;
+  readonly message: string;
+}
+
+export interface Report {
+  readonly kind: number;
+  readonly after_bytes?: number;
+  readonly message?: string | null;
+  readonly status?: number;
+  readonly headers?: readonly Pair[];
+  readonly has_retry_after?: number;
+  readonly retry_after_milliseconds?: number;
+  readonly now?: number;
+}
+
+export interface StepArgument {
+  readonly providers: readonly string[];
+  readonly walk?: Handle;
+  readonly profile: RoutingProfile;
+  readonly slots: readonly Slot[];
+  readonly catalog: readonly CatalogProvider[];
+  readonly model?: string | null;
+  readonly pass_through: number;
+  readonly refreshed: number;
+  readonly login_command: unknown;
+  readonly settings_file: unknown;
+  readonly report?: Report;
+  /** A forebay_operation. */
+  readonly operation: number;
+  /** The provider that last answered a request for the model in this session. */
+  readonly served_by?: string;
+}
+
+export interface StepAnswer {
+  readonly kind: number;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly reply_kind: number;
+  readonly status: number;
+  readonly message?: string;
+  readonly headers: readonly Pair[];
+  readonly has_reset_at: number;
+  readonly reset_at: number;
+  readonly error_type?: string;
+  readonly log: readonly LogLine[];
+  readonly walk?: Handle;
+  readonly has_output?: number;
+  readonly output?: bigint;
+}
+
+export interface LimitsAnswer {
+  readonly max_request_bytes: number;
+  readonly too_large_status: number;
+  readonly too_large_message: string;
+  readonly refresh_every_milliseconds: number;
+  readonly too_large_reply_kind: number;
+}
+
+export interface FailureAnswer {
+  readonly reply_kind: number;
+  readonly status: number;
+  readonly message: string;
+  readonly log: readonly LogLine[];
+}
+
+export interface CatalogTimer {
+  readonly change: number;
+  readonly kind: number;
+  readonly round: number;
+  readonly due: number;
+}
+
+export interface CatalogOpenAnswer {
+  readonly catalog: Handle;
+  readonly timers: readonly CatalogTimer[];
+}
+
+export interface CatalogEventArgument {
+  readonly catalog: Handle;
+  readonly kind: number;
+  readonly now: number;
+  readonly implementations?: readonly string[];
+  readonly round?: number;
+  readonly implementation?: string;
+  readonly models?: CatalogProvider;
+  readonly failed?: number;
+  readonly message?: string;
+  readonly timer?: number;
+}
+
+export interface CatalogEventAnswer {
+  readonly wait_round: number;
+  readonly ask_round: number;
+  readonly asks: readonly string[];
+  readonly timers: readonly CatalogTimer[];
+  readonly released: readonly number[];
+  readonly log: readonly LogLine[];
+}
+
+export interface CatalogReadAnswer {
+  readonly implementations: readonly string[];
+  readonly providers: readonly CatalogProvider[];
+  readonly slots: readonly Slot[];
+  readonly entries: readonly CatalogModel[];
+}
+
+export interface Routing {
+  step(input: { argument: StepArgument }): Promise<StepAnswer>;
+  limits(input: Record<string, never>): Promise<LimitsAnswer>;
+  pass_through(input: {
+    argument: {
+      upstream: unknown;
+      url: string;
+      headers: readonly Pair[];
+      body_length: number;
+      placeholder_authorization: unknown;
+      placeholder_key_headers: readonly string[];
+    };
+  }): Promise<{ target: string; headers: readonly Pair[] }>;
+  reply_headers(input: { argument: { headers: readonly Pair[]; rewritten: number } }): Promise<{ headers: readonly Pair[] }>;
+  failure(input: { argument: { reason: number; upstream?: unknown; detail: string } }): Promise<FailureAnswer>;
+  catalog_open(input: { argument: { now: number; profile: RoutingProfile; settings: unknown } }): Promise<CatalogOpenAnswer>;
+  catalog_event(input: { argument: CatalogEventArgument }): Promise<CatalogEventAnswer>;
+  catalog_read(input: { argument: { catalog: Handle } }): Promise<CatalogReadAnswer>;
+}
+
+/** Bytes C wrote and the status, content type and headers it answers they go out in. */
+export interface Body {
+  readonly bytes: Uint8Array;
+  readonly status: number;
+  readonly headers: readonly Pair[];
+}
+
+export interface DecodedRequest {
+  readonly request?: { readonly model: string } & Record<string, unknown>;
+  readonly forwarded_headers: readonly Pair[];
+  readonly reply_kind: number;
+  readonly status: number;
+  readonly message?: string;
+}
+
+export interface RateLimitArgument {
+  readonly upstream_headers: readonly Pair[];
+  readonly has_reset_at: number;
+  readonly reset_at: number;
+  readonly now: number;
+  readonly offset_minutes: number;
+  readonly zone_en_us: string;
+  readonly zone_en_gb: string;
+}
+
+export interface Reply {
+  readonly status: number;
+  readonly headers: readonly Pair[];
+  readonly body: string;
+}
+
+/** The route C chose; `key_headers` names the headers a passed-through request carries a key in. */
+export interface RouteAnswer {
+  readonly kind: number;
+  readonly model_id?: string;
+  readonly key_headers?: readonly string[];
+}
+
+export interface Anthropic {
+  route_request(input: { argument: { method: string; path: string; has_body: number } }): Promise<RouteAnswer>;
+  decode_request(input: { argument: { bytes: Uint8Array; headers: readonly Pair[] } }): Promise<DecodedRequest>;
+  encode_response(input: { argument: { response: unknown } }): Promise<Body>;
+  stream_encoder_open(input: Record<string, never>): Promise<Handle>;
+  stream_encode(input: { argument: { encoder: Handle; events: readonly unknown[] } }): Promise<Body>;
+  stream_encode_finish(input: { argument: { encoder: Handle; events: readonly unknown[] } }): Promise<Body>;
+  error_envelope(input: { argument: { reply_kind: number; message: string } }): Promise<Body>;
+  model_listing(input: { argument: { models: readonly CatalogModel[] } }): Promise<Body>;
+  model_lookup(input: { argument: { models: readonly CatalogModel[]; id: string } }): Promise<Body>;
+  rate_limit_reply(input: { argument: RateLimitArgument }): Promise<Reply>;
+  estimate_tokens(input: { argument: { bytes: Uint8Array } }): Promise<Body>;
+}
+
+export interface ProviderHandleAnswer {
+  readonly kind: number;
+  readonly response?: unknown;
+  readonly failure?: { readonly status: number; readonly headers?: readonly Pair[]; readonly body?: string | null; readonly has_retry_after?: number; readonly retry_after_milliseconds?: number };
+  readonly stream?: unknown;
+  readonly message?: string | null;
+}
+
+export interface ProviderNextAnswer {
+  readonly kind: number;
+  readonly event?: unknown;
+  readonly failure?: string | null;
+}
+
+/**
+ * The `forebay.provider` contract as a provided implementation offers it, in the binding's shapes; `release_stream`
+ * is a release, which an implementation may leave out, and which the consumer calls whenever it is offered. `cancel`
+ * ends the call whose `handle` argument carried the same `token`, until the stream it answered is released, and makes a
+ * `next` waiting on that stream answer a failure soon.
+ */
+export interface Provider {
+  models(input: Record<string, never>): Promise<{ provider: CatalogProvider }>;
+  handle(input: { argument: { request: unknown; headers: readonly Pair[]; token: bigint } }): Promise<ProviderHandleAnswer>;
+  next(input: { stream: unknown }): Promise<ProviderNextAnswer>;
+  release_stream?(input: { stream: unknown }): unknown;
+  cancel(input: { argument: { token: bigint } }): Promise<unknown>;
+}
+
+export interface Config {
+  get_tree(input: { key: string }): Promise<unknown>;
+  settings_file(input: Record<string, never>): Promise<{ path: string } | symbol>;
+}
+
+export interface Log {
+  write(input: { level: number; message: string }): Promise<void>;
+}
+
+/**
+ * The enums this plugin reads, by the names forebay-library's, the standard's and the core's headers spell them. Only
+ * the names are written here: the numbers are the descriptions', which the plugin's context answers.
+ */
+export const ROUTING_ENUM_NAMES = {
+  forebay_step_kind: ["FOREBAY_STEP_PASS_THROUGH", "FOREBAY_STEP_REFRESH_MODELS", "FOREBAY_STEP_CALL_PROVIDER", "FOREBAY_STEP_REPLY", "FOREBAY_STEP_END_STREAM", "FOREBAY_STEP_DONE", "FOREBAY_STEP_ESTIMATE_TOKENS", "FOREBAY_STEP_ANSWER_HERE"],
+  forebay_operation: ["FOREBAY_OPERATION_MESSAGE", "FOREBAY_OPERATION_COUNT_TOKENS", "FOREBAY_OPERATION_OTHER_PROMPT", "FOREBAY_OPERATION_ANSWERED_HERE"],
+  forebay_report_kind: ["FOREBAY_REPORT_RESPONSE", "FOREBAY_REPORT_STREAMED", "FOREBAY_REPORT_STREAM_FAILED", "FOREBAY_REPORT_THROWN", "FOREBAY_REPORT_FAILURE"],
+  forebay_reply_kind: ["FOREBAY_REPLY_PROVIDER_FAILURE", "FOREBAY_REPLY_RATE_LIMITED"],
+  forebay_failure_reason: ["FOREBAY_UPSTREAM_UNREACHABLE", "FOREBAY_REQUEST_FAILED"],
+  forebay_log_level: ["FOREBAY_LOG_WARN"],
+  forebay_catalog_event_kind: ["FOREBAY_CATALOG_READ", "FOREBAY_CATALOG_NO_MODEL", "FOREBAY_CATALOG_ANSWERED", "FOREBAY_CATALOG_TIMER"],
+  forebay_catalog_timer_kind: ["FOREBAY_CATALOG_ROUND_CLOSE", "FOREBAY_CATALOG_PERIOD"],
+  forebay_catalog_timer_change: ["FOREBAY_CATALOG_SET"],
+  weivel_status: ["WEIVEL_STATUS_OUT_OF_MEMORY"],
+} as const;
+
+export type RoutingEnums = RequiredEnums<typeof ROUTING_ENUM_NAMES>;
+
+export const ANTHROPIC_ENUM_NAMES = {
+  forebay_anthropic_route_kind: ["FOREBAY_ANTHROPIC_ROUTE_MESSAGES", "FOREBAY_ANTHROPIC_ROUTE_MODEL_LIST", "FOREBAY_ANTHROPIC_ROUTE_MODEL_LOOKUP", "FOREBAY_ANTHROPIC_ROUTE_COUNT_TOKENS", "FOREBAY_ANTHROPIC_ROUTE_OTHER_PROMPT"],
+  forebay_ir_event_kind: ["FOREBAY_IR_EVENT_ERROR"],
+} as const;
+
+export type AnthropicEnums = RequiredEnums<typeof ANTHROPIC_ENUM_NAMES>;
+
+export const PROVIDER_ENUM_NAMES = {
+  forebay_provider_handle_kind: ["FOREBAY_PROVIDER_HANDLE_RESPONSE", "FOREBAY_PROVIDER_HANDLE_FAILURE", "FOREBAY_PROVIDER_HANDLE_STREAM", "FOREBAY_PROVIDER_HANDLE_THROWN"],
+  forebay_provider_next_kind: ["FOREBAY_PROVIDER_NEXT_EVENT", "FOREBAY_PROVIDER_NEXT_END", "FOREBAY_PROVIDER_NEXT_FAILURE"],
+} as const;
+
+export type ProviderEnums = RequiredEnums<typeof PROVIDER_ENUM_NAMES>;
+
+export const LOG_ENUM_NAMES = {
+  weivel_standard_log_level: ["WEIVEL_STANDARD_LOG_INFO", "WEIVEL_STANDARD_LOG_WARN"],
+} as const;
+
+export type LogEnums = RequiredEnums<typeof LOG_ENUM_NAMES>;
+
+/** Each enum by the definition or contract whose description carries it. */
+export interface Enums {
+  readonly routing: RoutingEnums;
+  readonly anthropic: AnthropicEnums;
+  readonly provider: ProviderEnums;
+  readonly log: LogEnums;
+}

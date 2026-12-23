@@ -1,18 +1,75 @@
 {
-  "$schema": "https://intisy-ai.github.io/api/schema/plugin.schema.json",
-  "id": "opencode-proxy",
   "api": 1,
-  "entry": "dist/front-door-plugin.js",
+  "importName": "opencode-proxy",
+  "id": "opencode-proxy",
+  "version": "3.0.0",
+  "language": "typescript",
+  "entry": "dist/plugin.js",
+  "bundle": {
+    "entry": "src/plugin.ts"
+  },
   "displayName": "OpenCode proxy",
-  "capabilities": [
-    "front-door"
+  "capabilities": {
+    "provides": [],
+    "consumes": [
+      "forebay.provider"
+    ]
+  },
+  "services": {
+    "provides": [
+      "opencode-proxy:opencode-plugin"
+    ],
+    "consumes": [
+      "routing",
+      "anthropic",
+      "weivel.config",
+      "weivel.log"
+    ]
+  },
+  "config": {
+    "defaults": {
+      "upstream": "https://api.anthropic.com",
+      "proxy": {
+        "placeholderAuthorization": "Bearer sk-ant-loader-proxy"
+      },
+      "opencode": {
+        "providerId": "forebay",
+        "providerName": "forebay",
+        "baseURL": "https://opencode-proxy.invalid/v1"
+      },
+      "routing": {
+        "tierSourceProvider": "opencode",
+        "tierOrder": [],
+        "tierFallback": [],
+        "defaultContext": 200000,
+        "defaultOutput": 64000,
+        "loginCommand": "spisor-host action opencode-loader"
+      }
+    }
+  },
+  "settings": {
+    "upstream": {"type": "text", "layer": "portable", "label": "Upstream URL"},
+    "proxy.placeholderAuthorization": {"type": "text", "layer": "portable", "label": "Placeholder key OpenCode is handed"},
+    "opencode.providerId": {"type": "text", "layer": "portable", "label": "OpenCode provider id, which none of your own providers may have"},
+    "opencode.providerName": {"type": "text", "layer": "portable", "label": "OpenCode provider name"},
+    "opencode.baseURL": {"type": "text", "layer": "portable", "label": "OpenCode provider base URL"},
+    "routing.tierSourceProvider": {"type": "text", "layer": "portable", "label": "Provider whose models name the tiers"},
+    "routing.tierOrder": {"type": "list", "layer": "portable", "label": "Tier order"},
+    "routing.tierFallback": {"type": "list", "layer": "portable", "label": "Tier fallback order"},
+    "routing.defaultContext": {"type": "number", "layer": "portable", "label": "Default context window"},
+    "routing.defaultOutput": {"type": "number", "layer": "portable", "label": "Default output limit"},
+    "routing.loginCommand": {"type": "text", "layer": "portable", "label": "Login command named in a refusal"}
+  },
+  "access": [
+    {
+      "kind": "network",
+      "target": "setting:upstream",
+      "mode": "connect",
+      "why": "a request no provider serves passes through to the upstream"
+    }
   ],
   "publish": {
-    "scopedOnly": true,
-    "jarModule": [
-      "opencode-proxy-plugin"
-    ],
-    "jarPretest": true
+    "scopedOnly": true
   },
   "repo": {
     "role": "OpenCode proxy layer",

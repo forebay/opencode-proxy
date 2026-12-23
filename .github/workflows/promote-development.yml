@@ -1,0 +1,32 @@
+name: Promote to Development
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - '*'
+      - '!v*'
+      - '!gh-v*'
+permissions:
+  contents: write
+  id-token: write
+jobs:
+  test:
+    uses: intisy/workflows/.github/workflows/test.yml@main
+    with:
+      toolchains: node cmake
+      runners: '["ubuntu-latest","windows-latest","macos-latest"]'
+      cmake_version: '4.4.4'
+      cmake_configure: ''
+      cmake_build: ''
+      cmake_test: ''
+      node_install: npm ci
+      node_build: npm run build
+      node_test: npm test
+
+  promote:
+    needs: test
+    uses: intisy/workflows/.github/workflows/promote.yml@main
+    with:
+      into: development
+    permissions:
+      contents: write

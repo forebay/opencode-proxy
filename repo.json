@@ -1,0 +1,97 @@
+{
+  "format": 3,
+  "name": "opencode-proxy",
+  "homes": [
+    {
+      "provider": "github",
+      "account": "forebay"
+    }
+  ],
+  "description": "The OpenCode proxy: a weivel plugin that runs inside OpenCode's own process and asks forebay-library's C for every decision.",
+  "topics": [
+    "ai",
+    "ai-proxy",
+    "anthropic",
+    "app-proxy",
+    "forebay",
+    "llm",
+    "opencode",
+    "proxy",
+    "typescript"
+  ],
+  "implements": [
+    {
+      "id": "git:db22cf016187d41a7d0d0849c3f029b4f5151700",
+      "at": [
+        "github:1497760831"
+      ],
+      "standards": [
+        {
+          "name": "versions",
+          "version": 1
+        },
+        {
+          "name": "git",
+          "version": 1
+        },
+        {
+          "name": "naming",
+          "version": 1
+        },
+        {
+          "name": "gitignore",
+          "version": 1
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "git:9b4c05d5e822c4d21bbbbad98c6733fdfd1d9036",
+      "at": [
+        "github:1427561829"
+      ],
+      "commit": "709484ec264321abc164efdbfe04988b7b149a70",
+      "path": "siblings/typescript",
+      "nested": [
+        "core",
+        "standard",
+        "conformance",
+        "libffi"
+      ]
+    },
+    {
+      "id": "git:f13b30ab5b1c2d06813e323bc9b23ce011134d2e",
+      "at": [
+        "github:1434954468"
+      ],
+      "commit": "2a332cb01f9f71fa5ddd2cb37d45eb382ad26b0c",
+      "path": "siblings/forebay-library",
+      "nested": [
+        "library",
+        "core",
+        "standard",
+        "libffi",
+        "c",
+        "naula",
+        "download"
+      ]
+    },
+    {
+      "id": "git:47990e995ce01f1ae67bc22efb0559e9542ee1f0",
+      "at": [
+        "github:1434914426"
+      ],
+      "commit": "828859a54974aa67dbdfd052cf2c72045339852f",
+      "path": "siblings/library",
+      "nested": [
+        "core",
+        "standard",
+        "c",
+        "libffi",
+        "naula",
+        "download"
+      ]
+    }
+  ]
+}
