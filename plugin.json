@@ -27,6 +27,7 @@
       "weivel.log"
     ]
   },
+  "frontDoor": {},
   "config": {
     "defaults": {
       "upstream": "https://api.anthropic.com",

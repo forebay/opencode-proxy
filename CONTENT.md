@@ -49,7 +49,8 @@ hosts its own, asks
 the running host for the service `opencode-proxy:opencode-plugin` and calls it with the context OpenCode hands a
 plugin. The service is the `setup` of an OpenCode 2.x plugin: it answers the cleanup OpenCode calls when the project
 folder unloads. OpenCode is a client and a server, and a plugin runs in the server, once per project folder. The entry
-names a service id, never proxy code.
+names a service id, never proxy code. The manifest declares `frontDoor`, so runtime runs this plugin only for the loaders
+that require it, whatever the settings all loaders read enable.
 
 `setup` adds the provider `<providerId>` through `provider.transform`: the package
 `@opencode/ai/providers/anthropic-compatible`, which is OpenCode's own client for the Anthropic wire, the catalog's
