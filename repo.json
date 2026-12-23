@@ -7,7 +7,7 @@
       "account": "forebay"
     }
   ],
-  "description": "The OpenCode proxy: a weivel plugin that runs inside OpenCode's own process and asks forebay-library's C for every decision.",
+  "description": "Runs inside OpenCode and sends each of its requests to the AI provider that serves the model.",
   "topics": [
     "ai",
     "ai-proxy",
