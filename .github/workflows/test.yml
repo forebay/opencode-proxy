@@ -18,3 +18,9 @@ jobs:
       node_install: npm ci
       node_build: npm run build
       node_test: npm test
+
+  promote:
+    needs: test
+    uses: intisy/workflows/.github/workflows/promote.yml@main
+    permissions:
+      contents: write
