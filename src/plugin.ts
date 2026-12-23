@@ -17,6 +17,14 @@ interface Running {
   readonly unwatch: () => void;
 }
 
+/**
+ * Epoch milliseconds that only run forward.
+ * @implNote The catalog tells how long it waited for a provider by them, and a system sets its clock back while running.
+ */
+function steadyNow(): number {
+  return performance.timeOrigin + performance.now();
+}
+
 function required<Service>(context: PluginContext, id: string): Service {
   const service = context.services.get(context.service<Service>(id));
   if (service === undefined) throw new Error(`opencode-proxy reaches no ${id} service`);
@@ -75,7 +83,7 @@ async function started(context: PluginContext): Promise<Running> {
   const writeLog = logWriter(log, enums);
   const limits = await routing.limits({});
   const providers = (): Provider[] => context.capabilities.all(providerType);
-  const catalog = await Catalog.opened({ providers, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, writeLog, now: Date.now });
+  const catalog = await Catalog.opened({ providers, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, writeLog, now: steadyNow });
   if (providers().length > 0) catalog.noticed();
   const unwatch = context.capabilities.watch(providerType, () => catalog.noticed());
   const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedBy: new Map(), sessionPlan: () => planOf(session), writeLog, warn: (message) => writeLog([{ level: enums.routing.forebay_log_level.FOREBAY_LOG_WARN, message }]) };
