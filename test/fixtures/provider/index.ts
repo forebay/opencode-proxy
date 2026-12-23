@@ -182,6 +182,7 @@ export default {
     const config = context.services.get(context.service("weivel.config")) as Config;
     const mode = await text(config, "mode");
     const name = await text(config, "name");
+    if (mode === "fails-to-start") throw new Error(`${name} has no key`);
     const model = await text(config, "model");
     const modelsDelay = Number(await optionalText(config, "modelsDelay"));
     const emptyUntilAsk = Number(await optionalText(config, "emptyUntilAsk"));

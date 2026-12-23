@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { startHost, type RunningHost } from "@weivel/typescript/program";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
@@ -78,6 +78,37 @@ function providerInstall(id: string, mode: string, settings: Record<string, unkn
     config: { defaults: {} },
   };
   return { manifest, bundle: providerBundle, settings: { mode, name: id, model: MODEL, ...settings } };
+}
+
+/** Every request that carries a prompt or asks for models. */
+async function askedForEverything(opencode: FakeOpencode): Promise<void> {
+  for (const path of ["/messages", "/messages/count_tokens", "/messages/batches"]) await (await posted(opencode, path, MESSAGES)).text();
+  await (await posted(opencode, "/messages", STREAMED_MESSAGES)).text();
+  await (await posted(opencode, "/messages", "no json")).text();
+  for (const path of ["/models", `/models/${MODEL}`]) await (await opencode.send(path, { method: "GET" })).text();
+}
+
+/** Has alpha be enabled and not installed as OpenCode starts, as after a cleared cache. */
+function withoutAlphasBundle(home: Home): void {
+  rmSync(home.installs.find(({ id }) => id === "alpha")!.bundle, { recursive: true });
+}
+
+/** Disables a plugin as its user does while OpenCode runs. */
+function disable(home: Home, id: string): void {
+  const file = join(home.base, "portable", "settings.json");
+  const settings = JSON.parse(readFileSync(file, "utf8"));
+  settings.plugins[id].enabled = false;
+  writeFileSync(file, JSON.stringify(settings));
+}
+
+/** Stops the host and starts another inside the same process, as a loader's entry does. */
+async function replaced(run: Running): Promise<Running> {
+  await run.host.stop();
+  const quiet = (): void => undefined;
+  const host = await startHost({ hostLibraryPath: run.home.runtime, arguments: [LANGUAGE, HOST_ID, "in-process"], log: { debug: quiet, info: quiet, warn: quiet, error: quiet } });
+  const next = { home: run.home, host };
+  running.splice(running.indexOf(run), 1, next);
+  return next;
 }
 
 async function started(installs: readonly Install[], prepared: (home: Home) => void = () => undefined): Promise<Running> {
@@ -165,7 +196,7 @@ async function expectRefused(answer: Response, why: string): Promise<void> {
   const body = await answer.text();
   expect(answer.status, body).toBe(503);
   expect(JSON.parse(body)).toMatchObject({ type: "error", error: { type: "api_error", message: expect.stringContaining(why) } });
-  expect(answer.headers.get("x-should-retry"), body).toBe(body.includes("has not answered yet") ? null : "false");
+  expect(answer.headers.get("x-should-retry"), body).toBe(/has not answered yet|not there yet/.test(body) ? null : "false");
 }
 
 /** Asks for each model in turn, expecting every one refused for `why`. */
@@ -656,9 +687,9 @@ describe("what the proxy sends upstream", () => {
     membership(run, "alpha").join();
     membership(run, "alpha").leave();
 
-    expect(before.headers.get("x-upstream")).toBe("fake");
+    await expectRefused(before, "is not there yet");
     await expectEveryModelRefused(opencode, "is not running, so nothing serves");
-    expect(upstream.received).toHaveLength(1);
+    expect(upstream.received).toHaveLength(0);
   }, RUN_BOUND);
 
   it("is no model of a provider that came and went before any project folder was set up", async () => {
@@ -792,6 +823,46 @@ describe("what the proxy sends upstream", () => {
     expect(await isBare(await started([proxyInstall(mapped({ sonnet: "alpha/m" }))]))).toBe(false);
     expect(await isBare(await started([proxyInstall(), providerInstall("alpha", "models-refused")]))).toBe(false);
     expect(upstream.received).toHaveLength(0);
+  }, RUN_BOUND);
+
+  it("is nothing while a provider of the session is not there yet, which each 503 names and OpenCode repeats", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", { joinsLater: "yes" })]);
+    const { opencode } = await setUp(run);
+    await askedForEverything(opencode);
+    await expectRefused(await messages(opencode, MESSAGES), "the provider alpha is not there yet, as the typescript layer serves");
+    expect(await run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+
+  it("is nothing after a provider of the session could not start, whose 503 says why and is not repeated", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "fails-to-start")]);
+    const { opencode } = await setUp(run);
+    await askedForEverything(opencode);
+    const refused = await (await messages(opencode, MESSAGES)).text();
+    await expectRefused(await messages(opencode, MESSAGES), "is not running, as");
+    expect(refused).toMatch(/the provider alpha is not running, as .*alpha has no key/);
+    expect(await run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+
+  it("is nothing after a provider was disabled and the host replaced in the same process", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    disable(run.home, "alpha");
+    const next = await replaced(run);
+    const { opencode } = await setUp(next);
+    await askedForEverything(opencode);
+    await expectRefused(await messages(opencode, MESSAGES), "the provider alpha is not running, as it was disabled while this session was open");
+    expect(await next.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+
+  it("is nothing while it cannot be told what a plugin of the session provides", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")], withoutAlphasBundle);
+    const { opencode } = await setUp(run);
+    await askedForEverything(opencode);
+    await expectRefused(await messages(opencode, MESSAGES), "it cannot be told which providers this session has");
+    expect(await run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+    expect(upstream.received).toEqual([]);
   }, RUN_BOUND);
 
   it("is every path as it came in a session with no provider and nothing mapped", async () => {

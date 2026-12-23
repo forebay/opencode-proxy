@@ -12,6 +12,8 @@ import { leakedFiles, realOpencodeFiles } from "./fixtures/real-home.js";
 const MODEL = "claude-sonnet-4-5";
 const MODEL_REFERENCE = `forebay/${MODEL}`;
 const SERVICE = "opencode-proxy:opencode-plugin";
+/** An upstream nobody listens at, so a request that wrongly went there would fail. */
+const NOWHERE = "http://127.0.0.1:9";
 const SETUP_BOUND = 600_000;
 const RUN_BOUND = 300_000;
 const OPENCODE_BOUND = 180_000;
@@ -76,8 +78,8 @@ function configDirectoryOf(base: string): string {
 }
 
 /** A runtime home with the proxy under `settings` and one test provider installed, and OpenCode's folders isolated under it. */
-async function scratch(provider: Record<string, unknown> = {}, settings: Record<string, unknown> = {}): Promise<Scratch> {
-  const home = await homeWith([proxyInstall(settings), providerInstall("alpha", provider)], (base) => isolatedEnvironment(opencodeFolder(base), configDirectoryOf(base)));
+async function scratch(provider: Record<string, unknown> = {}, settings: Record<string, unknown> = {}, others: readonly Install[] = []): Promise<Scratch> {
+  const home = await homeWith([proxyInstall(settings), providerInstall("alpha", provider), ...others], (base) => isolatedEnvironment(opencodeFolder(base), configDirectoryOf(base)));
   const opencode = opencodeFolder(home.base);
   const configDirectory = configDirectoryOf(home.base);
   const project = join(opencode, "project");
@@ -115,6 +117,11 @@ async function listedModels(version: string, within: Scratch): Promise<Ran> {
     const listed = await opencode(version, within, ["models"]);
     if (listed.stdout.includes(MODEL_REFERENCE) || Date.now() > until) return listed;
   }
+}
+
+/** A home whose model is mapped to `alpha`, under the settings given, while `beta` lists it, as OpenCode asks for no model nobody lists. */
+function mappedToAlpha(alpha: Record<string, unknown>): Promise<Scratch> {
+  return scratch(alpha, { upstream: NOWHERE, routing: { modelMap: { sonnet: [{ provider: "alpha", model: MODEL }] } } }, [providerInstall("beta", {})]);
 }
 
 /** A home whose provider answers in `mode` and records its calls, with `plugins` beside the proxy's entry. */
@@ -277,6 +284,28 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
 
     expect(run.stderr).toContain("the provider gone is not running");
     expect(readFileSync(asked, "utf8").trim().split("\n")).toEqual(["primary"]);
+  }, RUN_BOUND);
+
+  it("ends at once with why a provider of its session could not start, never asking again", async () => {
+    const within = await mappedToAlpha({ mode: "fails-to-start" });
+    const asked = join(within.opencode, "asked.log");
+    writeFileSync(join(configDirectoryOf(within.home.base), "plugins", "a-counter.js"), requestCounterSource(asked));
+
+    const run = await opencode(version, within, ["run", "--title", "unstarted", "-m", MODEL_REFERENCE, "say hi"]);
+
+    expect(run.stderr).toMatch(/the provider alpha is not running, as .*alpha has no key/);
+    expect(linesOf(asked)).toEqual(["primary"]);
+  }, RUN_BOUND);
+
+  it("asks again by itself until a provider that has not answered yet did", async () => {
+    const within = await mappedToAlpha({ firstAskDelay: "8000" });
+    const asked = join(within.opencode, "asked.log");
+    writeFileSync(join(configDirectoryOf(within.home.base), "plugins", "a-counter.js"), requestCounterSource(asked));
+
+    const run = await opencode(version, within, ["run", "--title", "awaited", "-m", MODEL_REFERENCE, "say hi"]);
+
+    expectServed(run);
+    expect(linesOf(asked).length).toBeGreaterThan(1);
   }, RUN_BOUND);
 
   it("tells the provider that a request was interrupted before its reply began", async () => {

@@ -1,7 +1,7 @@
 import type { Catalog, Snapshot } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import { Relay } from "./relay.js";
-import type { Anthropic, CatalogModel, Enums, Handle, LogLine, Pair, Provider, ProviderHandleAnswer, Report, Routing, StepAnswer, StepArgument } from "./services.js";
+import type { Anthropic, CatalogModel, Enums, Handle, LogLine, Pair, Provider, ProviderHandleAnswer, Report, Routing, SessionPlan, StepAnswer, StepArgument } from "./services.js";
 import type { ProxySettings } from "./settings.js";
 import type { Outlet } from "./outlet.js";
 import { zoneAt } from "./zone.js";
@@ -14,6 +14,8 @@ export interface Walker {
   readonly catalog: Catalog;
   /** The provider that last answered each model asked for, which C reads to tell when it changes. */
   readonly servedBy: Map<string, string>;
+  /** The providers the session was to run, as they stand at the call. */
+  readonly sessionPlan: () => Promise<SessionPlan>;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   readonly passThrough: () => Promise<void>;
   readonly estimateTokens: () => Promise<void>;
@@ -38,6 +40,7 @@ interface Exchange {
   readonly relay: Relay;
   snapshot: Snapshot;
   refreshed: boolean;
+  session?: SessionPlan;
   failureBody?: string;
 }
 
@@ -56,6 +59,7 @@ function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArg
     login_command: settings.loginCommand,
     settings_file: settings.settingsFile,
     ...(before === undefined ? {} : { served_by: before }),
+    ...(exchange.session === undefined ? {} : { session: exchange.session }),
     ...(walk === undefined ? {} : { walk }),
     ...(report === undefined ? {} : { report }),
   };
@@ -215,6 +219,12 @@ export async function walk(walker: Walker, request: Walked, outlet: Outlet): Pro
       if (answer.kind === walker.enums.routing.forebay_step_kind.FOREBAY_STEP_REFRESH_MODELS) {
         exchange.snapshot = await walker.catalog.refreshed();
         exchange.refreshed = true;
+        answer.walk?.release();
+        answer = await stepped(exchange);
+        continue;
+      }
+      if (answer.kind === walker.enums.routing.forebay_step_kind.FOREBAY_STEP_ASK_SESSION) {
+        exchange.session = await walker.sessionPlan();
         answer.walk?.release();
         answer = await stepped(exchange);
         continue;

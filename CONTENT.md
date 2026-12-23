@@ -136,15 +136,20 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
 ## What reaches the upstream
 
 A request that carries a prompt reaches it only while the user mapped no model and this session, which is as long as
-OpenCode's process holds the host, had no provider. The decision is `routing.step`'s, over the slots `catalog_read`
-answers.
+OpenCode's process holds the host, was to run no provider. The decision is `routing.step`'s, over the slots `catalog_read`
+answers and, before anything goes upstream or is refused, over what runtime's `session` tells of every enabled
+`forebay.provider`.
 
 | the provider that would serve the model | nothing mapped | the model, or any other, mapped |
 | --- | --- | --- |
 | runs | served by it | served by the slot's, or by the default |
 | has not answered which models it serves, or its answer was refused | waits for the round, then 503 "has not answered yet", and 10 s after it was first asked "has not answered" | the same, naming it |
 | ran in this session and left | 503 "is not running", naming it | the same |
-| was never offered in this session | the upstream | 503 "is not running", naming it |
+| was to run and is starting, late, paused or not reached yet | 503 "is not there yet", naming it and the reason | the same |
+| was to run and was given up, could not start or was left out | 503 "is not running", naming it and the reason | the same |
+| was enabled after the session began | the upstream | 503 naming it and what to do |
+| was never to run in this session | the upstream | 503 "is not running", naming it |
+| cannot be told, as the session's records cannot be read | 503 saying so | the same |
 
 A count of tokens is answered as its message would be, but for a model that is served with an estimate made here, which
 the log says; a batch and any other prompt is a 400 but in that one case, and so is every other request that came with a
@@ -160,8 +165,9 @@ In a session with no provider and no map a loader's entry refuses a prompt itsel
 provider meant the upstream: the service's `isBare` tells it, and every other refusal is this proxy's, whose reason names the provider.
 
 OpenCode asks again after a 503 up to 10 times, telling the reason only as a retry, so each 503 carries
-`x-should-retry: false` but "has not answered yet", which another try may end. OpenCode then ends the turn at once with
-the reason as its error, whatever the status, and `test/opencode.test.ts` holds it to that.
+`x-should-retry: false` but "has not answered yet" and "is not there yet", which another try may end. The reason a provider is missing can hold paths and a plugin's own words, so it goes
+to OpenCode's screen and the log alone, never upstream. After one that is not to be repeated OpenCode ends
+the turn at once with the reason as its error, whatever the status, and `test/opencode.test.ts` holds it to that.
 
 ## Configuration
 
