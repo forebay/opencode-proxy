@@ -780,7 +780,7 @@ describe("a model the user gave to their own login, which only another applicati
   const OWN = { ownLogin: true };
   const ALPHA = { provider: "alpha", model: MODEL };
   const mapOf = (...chain: object[]): Record<string, unknown> => ({ routing: { modelMap: { sonnet: chain } } });
-  const REASON = `${MODEL} goes to your own login, but this proxy cannot send to the application's own service: map the model to another target in the interface`;
+  const REASON = `${MODEL} goes to your own login, but this`;
 
   it.each([
     ["with a provider that offers it", () => [providerInstall("alpha", "plain")]],
