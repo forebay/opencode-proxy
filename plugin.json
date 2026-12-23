@@ -44,7 +44,7 @@
         "tierFallback": [],
         "defaultContext": 200000,
         "defaultOutput": 64000,
-        "loginCommand": "spisor-host action opencode-loader"
+        "interfaceCommand": "opencode-loader"
       }
     }
   },
@@ -59,7 +59,7 @@
     "routing.tierFallback": {"type": "list", "layer": "portable", "label": "Tier fallback order"},
     "routing.defaultContext": {"type": "number", "layer": "portable", "label": "Context window OpenCode is told of a model whose provider states none"},
     "routing.defaultOutput": {"type": "number", "layer": "portable", "label": "Output limit of a model whose provider states none"},
-    "routing.loginCommand": {"type": "text", "layer": "portable", "label": "Login command named in a refusal"}
+    "routing.interfaceCommand": {"type": "text", "layer": "portable", "label": "Command that opens the interface, named in a refusal"}
   },
   "access": [
     {

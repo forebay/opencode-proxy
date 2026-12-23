@@ -89,7 +89,7 @@ export interface StepArgument {
   readonly model?: string | null;
   readonly pass_through: number;
   readonly refreshed: number;
-  readonly login_command: unknown;
+  readonly interface_command: unknown;
   readonly settings_file: unknown;
   readonly report?: Report;
   /** A forebay_operation. */

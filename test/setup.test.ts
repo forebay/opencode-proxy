@@ -577,7 +577,7 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     expect(limits.map((limit) => (limit === null ? null : Number(limit)))).toEqual([321, 16]);
   }, RUN_BOUND);
 
-  it("names the loader's login command when no provider offers the model asked for", async () => {
+  it("names the command that opens the interface when no provider offers the model asked for", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
     const { opencode } = await setUp(run);
 
@@ -585,7 +585,7 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     const body = await answer.text();
 
     expect(answer.status, body).toBe(503);
-    expect(JSON.parse(body).error.message).toContain("log a provider in with spisor-host action opencode-loader alpha login");
+    expect(JSON.parse(body).error.message).toContain("sign in to a provider or map the model in the interface, which opencode-loader opens, or set routing.modelMap in ");
   }, RUN_BOUND);
 
   it("refuses a body over C's limit with 413 and one that is no JSON object with 400", async () => {

@@ -11,7 +11,7 @@ export interface ProxySettings {
   readonly upstream: unknown;
   readonly placeholderAuthorization: unknown;
   readonly profile: RoutingProfile;
-  readonly loginCommand: unknown;
+  readonly interfaceCommand: unknown;
   readonly settingsFile: unknown;
   /** The settings record `model_map` reads the stored map from, `routing` as the config holds it. */
   readonly record: { readonly routing: unknown };
@@ -55,7 +55,7 @@ export async function readSettings(config: Config): Promise<ProxySettings> {
     upstream: await settingOf(config, "upstream"),
     placeholderAuthorization: await settingOf(config, "proxy.placeholderAuthorization"),
     profile: profileOf(routing),
-    loginCommand: member(routing, "loginCommand"),
+    interfaceCommand: member(routing, "interfaceCommand"),
     settingsFile: await settingsFileOf(config),
     record: { routing },
     opencode: {

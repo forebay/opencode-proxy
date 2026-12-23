@@ -56,7 +56,7 @@ function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArg
     pass_through: exchange.request.passThrough ? 1 : 0,
     operation: exchange.request.operation,
     refreshed: exchange.refreshed ? 1 : 0,
-    login_command: settings.loginCommand,
+    interface_command: settings.interfaceCommand,
     settings_file: settings.settingsFile,
     ...(before === undefined ? {} : { served_by: before }),
     ...(exchange.session === undefined ? {} : { session: exchange.session }),
