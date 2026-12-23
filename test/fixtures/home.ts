@@ -22,6 +22,7 @@ export type Variables = (base: string) => Readonly<Record<string, string>>;
 
 interface PlacedInstall {
   readonly id: string;
+  readonly bundle: string;
   /** Its settings file in the application layer. */
   readonly settings_file: string;
 }
