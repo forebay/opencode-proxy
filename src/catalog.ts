@@ -1,11 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { messageOf } from "./error-message.js";
-import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogTimer, Handle, LogLine, Provider, Routing, RoutingEnums, RoutingProfile, Slot } from "./services.js";
+import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogReadAnswer, CatalogTimer, Handle, LogLine, Provider, Routing, RoutingEnums, RoutingProfile, Slot } from "./services.js";
 
 /** What routing reads of the providers as the catalog stands. */
 export interface Snapshot {
   readonly names: string[];
-  readonly byName: ReadonlyMap<string, Provider>;
   readonly catalog: readonly CatalogProvider[];
   readonly slots: readonly Slot[];
   /** The models as a listing tells them. */
@@ -18,6 +17,8 @@ export interface CatalogOptions {
   readonly enums: RoutingEnums;
   readonly profile: RoutingProfile;
   readonly settings: unknown;
+  /** The settings record with the model map as the user has it now. */
+  readonly modelMap: () => Promise<unknown>;
   /** The plugin that provides the implementation, undefined once it is no longer offered. */
   readonly pluginOf: (provider: Provider) => string | undefined;
   /** The plugins the user switched off by now. */
@@ -26,8 +27,14 @@ export interface CatalogOptions {
   readonly now: () => number;
 }
 
-/** How often it is looked whether a provider that is withheld was switched on again. */
-const SWITCHED_ON_LOOK_MILLISECONDS = 2_000;
+/** How often it is looked whether the user changed what OpenCode's list of models shows. */
+const LOOK_MILLISECONDS = 2_000;
+
+/** What a plugin's provider answered last: the name it goes by, and the models it offers. */
+interface Offer {
+  readonly name: string;
+  readonly models: ReadonlySet<string>;
+}
 
 type EventFacts = Omit<CatalogEventArgument, "catalog" | "now">;
 
@@ -71,11 +78,12 @@ export class Catalog {
   readonly #timers = new Map<string, NodeJS.Timeout>();
   readonly #parked = new Map<number, (() => void)[]>();
   readonly #names = new WeakMap<Provider, string>();
-  /** The provider each plugin's implementation answered to be. */
-  readonly #answeredBy = new Map<string, string>();
+  /** What each plugin's provider answered last, by whose name the user's map knows it. */
+  readonly #offers = new Map<string, Offer>();
   readonly #listeners = new Set<() => void>();
   readonly #assumed = new Set<string>();
   #withheld: ReadonlySet<string> = new Set();
+  #settings: unknown;
   #looking: NodeJS.Timeout | undefined;
   #entries: readonly CatalogModel[] = [];
   #byName = new Map<string, Provider>();
@@ -85,12 +93,14 @@ export class Catalog {
   private constructor(options: CatalogOptions, handle: Handle) {
     this.#options = options;
     this.#handle = handle;
+    this.#settings = options.settings;
   }
 
   static async opened(options: CatalogOptions): Promise<Catalog> {
     const { catalog, timers } = await options.routing.catalog_open({ argument: { now: options.now(), profile: options.profile, settings: options.settings } });
     const opened = new Catalog(options, catalog);
     opened.#timed(timers);
+    opened.#lookLater();
     return opened;
   }
 
@@ -107,12 +117,16 @@ export class Catalog {
   }
 
   /**
-   * Has routing take the providers switched off by now for ones that are not there, from the next read on.
-   * @implNote OpenCode lists models without asking for them, so one switched on again is looked for while it is withheld.
+   * Has routing go by what the user chose by now, from the next read on: the model map, and the providers switched off, which
+   * it takes for ones that are not there.
    */
-  async withheld(): Promise<void> {
-    this.#withheld = await this.#options.switchedOff();
-    this.#lookLater();
+  async follow(): Promise<void> {
+    [this.#withheld, this.#settings] = await Promise.all([this.#options.switchedOff(), this.#options.modelMap()]);
+  }
+
+  /** Has the providers asked anew for their models, once one says that a model it listed is no more. */
+  async modelGone(): Promise<void> {
+    await this.#reported(this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_MODEL_GONE);
   }
 
   /**
@@ -123,20 +137,35 @@ export class Catalog {
     void this.#reported(this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_READ);
   }
 
-  /** The snapshot after a step found no model, once it reported NO_MODEL and waited on the round C named. */
-  async refreshed(): Promise<Snapshot> {
+  /** Settles once the models were asked for anew, or an open round that asks for them closed, as a step that found none wants. */
+  async refreshed(): Promise<void> {
     await this.#requested(this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_NO_MODEL);
-    return this.#read();
   }
 
-  /** The models as they were last read, the settings' sizes standing in for those no provider stated. */
+  /**
+   * The models as they were last read, each with the smallest sizes of what the map sends it to, the settings' standing in for
+   * those no provider stated.
+   */
   get entries(): readonly CatalogModel[] {
     return this.#entries;
   }
 
   /** The provider the plugin answered to be, as the model map and the listing name it; its own name until it answered. */
   nameOf(plugin: string): string {
-    return this.#answeredBy.get(plugin) ?? plugin;
+    return this.#offers.get(plugin)?.name ?? plugin;
+  }
+
+  /**
+   * The provider to ask for the model of the one that goes by `name`, or why nobody is, as the beginning of a sentence.
+   * @implNote Of two plugins of one name each is asked for what it alone offers, one that is withheld counted too, so that
+   * neither gets what the user sends the other.
+   */
+  whoOffers(name: string, model: string): Provider | string {
+    const named = this.#options.providers().filter((provider) => this.#offerOf(provider)?.name === name);
+    const [first, second] = named.length > 1 ? named.filter((provider) => this.#offerOf(provider)!.models.has(model)) : named;
+    if (second !== undefined) return `the plugins ${this.#options.pluginOf(first!)} and ${this.#options.pluginOf(second)} both offer ${model} as ${name}`;
+    if (first === undefined) return named.length > 1 ? `no plugin that goes by ${name} offers ${model}` : `the provider ${name} is not running any more`;
+    return this.#isWithheld(first) ? `the provider ${name} was switched off` : first;
   }
 
   /** Calls `listener` whenever `entries` changed, until the answered function is called. */
@@ -175,54 +204,54 @@ export class Catalog {
     return offered.map(([name]) => name);
   }
 
+  #offerOf(provider: Provider): Offer | undefined {
+    const plugin = this.#options.pluginOf(provider);
+    return plugin === undefined ? undefined : this.#offers.get(plugin);
+  }
+
   #isWithheld(provider: Provider): boolean {
     const plugin = this.#options.pluginOf(provider);
     return plugin === undefined || this.#withheld.has(plugin);
   }
 
+  /** @implNote OpenCode lists models, and shortens a conversation by their sizes, before it asks anything of the proxy. */
   #lookLater(): void {
-    if (this.#released || this.#looking !== undefined || !this.#options.providers().some((provider) => this.#isWithheld(provider))) return;
-    this.#looking = setTimeout(() => {
-      this.#looking = undefined;
-      void this.#lookedAgain().catch(() => this.#lookLater());
-    }, SWITCHED_ON_LOOK_MILLISECONDS);
+    if (this.#released) return;
+    this.#looking = setTimeout(() => void this.#looked().catch(() => undefined).finally(() => this.#lookLater()), LOOK_MILLISECONDS);
     this.#looking.unref();
   }
 
-  async #lookedAgain(): Promise<void> {
-    const before = this.#withheld;
-    await this.withheld();
-    if (!this.#released && !isDeepStrictEqual(before, this.#withheld)) await this.standing();
+  async #looked(): Promise<void> {
+    const before = [this.#withheld, this.#settings];
+    await this.follow();
+    if (!this.#released && !isDeepStrictEqual(before, [this.#withheld, this.#settings])) await this.standing();
   }
 
   async #read(): Promise<Snapshot> {
     if (this.#released) throw new Error("the catalog was released, so the proxy is stopping");
     const read = await this.#options.routing.catalog_read({ argument: { catalog: this.#handle } });
-    const names = read.providers.map((answer) => answer.provider);
-    const byName = new Map<string, Provider>();
     read.implementations.forEach((implementation, index) => {
       const provider = this.#byName.get(implementation);
-      if (provider === undefined) return;
-      byName.set(names[index]!, provider);
-      const plugin = this.#options.pluginOf(provider);
-      if (plugin !== undefined) this.#answeredBy.set(plugin, names[index]!);
+      const plugin = provider === undefined ? undefined : this.#options.pluginOf(provider);
+      const { provider: name, models } = read.providers[index]!;
+      if (plugin !== undefined) this.#offers.set(plugin, { name, models: new Set((models ?? []).map(({ id }) => id)) });
     });
     const listed = listedModels(read.entries, statedModels(read.providers));
-    this.#keep(read.entries, listed);
-    return { names, byName, catalog: read.providers, slots: read.slots, listed };
+    this.#warnOfAssumedWindows(read, listed);
+    this.#keep(read.served_entries);
+    return { names: read.providers.map(({ provider }) => provider), catalog: read.providers, slots: read.slots, listed };
   }
 
-  #keep(entries: readonly CatalogModel[], listed: readonly CatalogModel[]): void {
-    this.#warnOfAssumedWindows(entries, listed);
+  #keep(entries: readonly CatalogModel[]): void {
     if (isDeepStrictEqual(entries, this.#entries)) return;
     this.#entries = entries;
     for (const listener of this.#listeners) listener();
   }
 
   /** Logs once of each model that the window OpenCode is told is the setting's. */
-  #warnOfAssumedWindows(entries: readonly CatalogModel[], listed: readonly CatalogModel[]): void {
+  #warnOfAssumedWindows({ entries, served_entries }: CatalogReadAnswer, listed: readonly CatalogModel[]): void {
     entries.forEach(({ id, context }, index) => {
-      if (listed[index]!.has_context === 1 || this.#assumed.has(id)) return;
+      if (listed[index]!.has_context === 1 || served_entries[index]!.context !== context || this.#assumed.has(id)) return;
       this.#assumed.add(id);
       this.#warn(`${id}: its provider does not say how large its context is, so OpenCode is told ${context} tokens, the setting routing.defaultContext`);
     });
@@ -245,7 +274,8 @@ export class Catalog {
     if (this.#released) return undefined;
     let answer: CatalogEventAnswer;
     try {
-      answer = await this.#event({ kind, implementations: this.#offered() });
+      const isRead = kind === this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_READ;
+      answer = await this.#event({ kind, implementations: this.#offered(), ...(isRead ? { settings: this.#settings } : {}) });
     } catch (error) {
       this.#warn(error);
       return undefined;

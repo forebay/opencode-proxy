@@ -16,10 +16,6 @@ export interface Walker {
   readonly servedBy: Map<string, string>;
   /** The providers the session was to run, as they stand at the call. */
   readonly sessionPlan: () => Promise<SessionPlan>;
-  /** The plugin that provides the implementation, undefined once it is no longer offered. */
-  readonly pluginOf: (provider: Provider) => string | undefined;
-  /** The plugins the user switched off by now, whose providers no request is sent to. */
-  readonly switchedOff: () => Promise<ReadonlySet<string>>;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   readonly passThrough: () => Promise<void>;
   readonly estimateTokens: () => Promise<void>;
@@ -117,31 +113,19 @@ async function handled(exchange: Exchange, provider: Provider, request: Record<s
 }
 
 function failureReport(failure: NonNullable<ProviderHandleAnswer["failure"]>, enums: Enums): Report {
-  const { status, headers, has_retry_after, retry_after_milliseconds } = failure;
-  const given = Object.entries({ headers, has_retry_after, retry_after_milliseconds }).filter(([, value]) => value !== undefined);
+  const { status, headers, body, has_retry_after, retry_after_milliseconds } = failure;
+  const given = Object.entries({ headers, message: body ?? undefined, has_retry_after, retry_after_milliseconds }).filter(([, value]) => value !== undefined);
   return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_FAILURE, status, now: Date.now(), ...Object.fromEntries(given) };
 }
 
 /**
- * Calls the provider step named, unless it left or the user switched it off since the request came.
- * @implNote A request may have waited for a round or for another target's answer until here.
- */
-async function calledWhileOn(exchange: Exchange, answer: StepAnswer): Promise<Report | undefined> {
-  const { switchedOff, pluginOf } = exchange.walker;
-  const withheld = await switchedOff();
-  const plugin = pluginOf(exchange.snapshot.byName.get(answer.provider!)!);
-  if (plugin !== undefined && !withheld.has(plugin)) return called(exchange, answer);
-  return { kind: exchange.walker.enums.routing.forebay_report_kind.FOREBAY_REPORT_THROWN, message: `${answer.provider} ${plugin === undefined ? "is not running any more" : "was switched off"}` };
-}
-
-/**
- * Calls the provider step named, one of the providers this walk handed `step`, and answers the report of how it went,
- * or undefined once the client went away.
+ * Calls the provider step named, or reports why it is not asked; undefined once the client went away.
  * @implNote The call's token stays valid until its stream is released, and cancelling it makes a waiting `next` answer
  * soon, so a client that went away is not waited out at the vendor's cost.
  */
 async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | undefined> {
-  const provider = exchange.snapshot.byName.get(answer.provider!)!;
+  const provider = exchange.walker.catalog.whoOffers(answer.provider!, answer.model!);
+  if (typeof provider === "string") return { kind: exchange.walker.enums.routing.forebay_report_kind.FOREBAY_REPORT_UNASKED, message: provider };
   const { signal } = exchange.outlet;
   const token = drawnToken();
   const cancel = (): void => void cancelled(provider, token);
@@ -155,6 +139,9 @@ async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | 
   }
 }
 
+/** What a provider answers for a model it listed and no longer offers. */
+const GONE = 410;
+
 /** Passes on what the provider answered and answers the report of it, or undefined once the client went away. */
 async function reported(exchange: Exchange, provider: Provider, served: ProviderHandleAnswer): Promise<Report | undefined> {
   const { enums } = exchange.walker;
@@ -164,6 +151,7 @@ async function reported(exchange: Exchange, provider: Provider, served: Provider
     return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_RESPONSE };
   }
   if (served.kind === enums.provider.forebay_provider_handle_kind.FOREBAY_PROVIDER_HANDLE_FAILURE) {
+    if (served.failure!.status === GONE) await exchange.walker.catalog.modelGone();
     exchange.failureBody = served.failure!.body ?? "";
     return failureReport(served.failure!, enums);
   }
@@ -204,7 +192,7 @@ async function performed(exchange: Exchange, answer: StepAnswer): Promise<Report
       await exchange.request.answerHere!(exchange.snapshot.listed);
       return undefined;
     case step.FOREBAY_STEP_CALL_PROVIDER:
-      return calledWhileOn(exchange, answer);
+      return called(exchange, answer);
     case step.FOREBAY_STEP_REPLY:
       await replied(exchange, answer);
       return undefined;
@@ -218,8 +206,27 @@ async function performed(exchange: Exchange, answer: StepAnswer): Promise<Report
 
 /** What the first step reads: a listing waits for the round it lists, any other for one only when C says so. */
 async function firstSnapshot(walker: Walker, request: Walked): Promise<Snapshot> {
-  await walker.catalog.withheld();
+  await walker.catalog.follow();
   return request.answerHere === undefined ? walker.catalog.standing() : walker.catalog.current();
+}
+
+function isServed({ kind, after_bytes }: Report, { FOREBAY_REPORT_RESPONSE, FOREBAY_REPORT_STREAMED }: Enums["routing"]["forebay_report_kind"]): boolean {
+  return kind === FOREBAY_REPORT_RESPONSE || kind === FOREBAY_REPORT_STREAMED || after_bytes === 1;
+}
+
+/**
+ * The step after this one, which goes on with its walk where it has one, over what the user chose by now.
+ * @implNote A target may take minutes to fail, in which the user may take the next one out of the map.
+ */
+async function nextStep(exchange: Exchange, previous: StepAnswer, report?: Report): Promise<StepAnswer> {
+  const { catalog, enums } = exchange.walker;
+  if (report === undefined || !isServed(report, enums.routing.forebay_report_kind)) {
+    await catalog.follow();
+    exchange.snapshot = await catalog.standing();
+  }
+  const answer = await stepped(exchange, previous.walk, report);
+  previous.walk?.release();
+  return answer;
 }
 
 /**
@@ -233,24 +240,20 @@ export async function walk(walker: Walker, request: Walked, outlet: Outlet): Pro
   try {
     while (answer.kind !== walker.enums.routing.forebay_step_kind.FOREBAY_STEP_DONE && !signal.aborted) {
       if (answer.kind === walker.enums.routing.forebay_step_kind.FOREBAY_STEP_REFRESH_MODELS) {
-        exchange.snapshot = await walker.catalog.refreshed();
+        await walker.catalog.refreshed();
         exchange.refreshed = true;
-        answer.walk?.release();
-        answer = await stepped(exchange);
+        answer = await nextStep(exchange, answer);
         continue;
       }
       if (answer.kind === walker.enums.routing.forebay_step_kind.FOREBAY_STEP_ASK_SESSION) {
         exchange.session = await walker.sessionPlan();
-        answer.walk?.release();
-        answer = await stepped(exchange);
+        answer = await nextStep(exchange, answer);
         continue;
       }
       const report = await performed(exchange, answer);
       if (report === undefined || answer.walk === undefined) break;
       noteServed(exchange, answer, report);
-      const previous = answer;
-      answer = await stepped(exchange, previous.walk, report);
-      previous.walk?.release();
+      answer = await nextStep(exchange, answer, report);
     }
   } finally {
     answer.walk?.release();

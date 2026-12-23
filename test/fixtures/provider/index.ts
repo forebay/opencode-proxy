@@ -35,6 +35,10 @@ interface Probe {
   /** Has the host offer the provider, when `joinsLater` kept it back, and stop offering it, as one that died. */
   join(): void;
   leave(): void;
+  /** Has the provider answer in another mode from now on. */
+  turn(mode: string): void;
+  /** Has it offer these models alone from now on, any other gone. */
+  offer(models: readonly string[]): void;
   released: number;
   releasedWhileReading: number;
   asks: number;
@@ -63,6 +67,9 @@ const STREAM_FAILED = 3;
 const THROWN = 4;
 const HANG_HANDLE_BOUND = 10_000;
 const LATE_HANDLE = 5_000;
+/** What ends the template OpenCode asks a summary of a conversation in, and the heading it takes one by. */
+const SUMMARY_TEMPLATE_END = "</template>";
+const SUMMARY_HEADING = "## Objective";
 const TOOL_CALL = "toolu_test";
 
 async function optionalText(config: Config, key: string): Promise<string | undefined> {
@@ -102,6 +109,15 @@ function stream(events: object[], failure: string | undefined, hangMilliseconds 
   return { kind: STREAM, stream: { events, failure, hangMilliseconds, endless, reading: false } satisfies Stream };
 }
 
+/** The streamed answer telling that the request took this many tokens, none for an answer that tells nothing. */
+function used(answer: object, tokens: number): object {
+  const { stream } = answer as { readonly stream?: Stream };
+  if (stream === undefined || !(tokens > 0)) return answer;
+  const usage = { has_input_tokens: 1, input_tokens: tokens, has_output_tokens: 1, output_tokens: 1 };
+  const events = stream.events.map((event) => ([1, 8].includes((event as { kind: number }).kind) ? { ...event, usage } : event));
+  return { ...answer, stream: { ...stream, events } };
+}
+
 function jsonOf(value: unknown): string {
   return JSON.stringify(value, (_key, member: unknown) => (typeof member === "bigint" ? Number(member) : member));
 }
@@ -135,6 +151,7 @@ function handled(mode: string, name: string, request: { model: string; stream?: 
     ];
     return { kind: FAILURE, failure: { status: 429, headers, body: `{"limited":"${name}"}` } };
   }
+  if (/^\d{3}$/.test(mode)) return { kind: FAILURE, failure: { status: Number(mode), headers: [], body: `{"failed":"${name}"}` } };
   if (mode === "stream") return stream(streamed(request.model, `streamed by ${name}`), undefined);
   if (mode === "stream-fails-first") return stream([], `${name} broke before its first event`);
   if (mode === "hang") return stream(streamed(request.model, "first").slice(0, 3), undefined, 500);
@@ -180,7 +197,7 @@ async function next(input: { stream: Stream }): Promise<object> {
 export default {
   async activate(context: Context): Promise<void> {
     const config = context.services.get(context.service("weivel.config")) as Config;
-    const mode = await text(config, "mode");
+    let mode = await text(config, "mode");
     const name = await text(config, "name");
     if (mode === "fails-to-start") throw new Error(`${name} has no key`);
     const model = await text(config, "model");
@@ -194,7 +211,8 @@ export default {
     const output = await optionalText(config, "output");
     const window = await optionalText(config, "context");
     const limits = { ...(window === undefined ? {} : { has_context: 1, context: Number(window) }), ...(output === undefined ? {} : { has_output: 1, output: Number(output) }) };
-    const probe: Probe = { join: () => offer(implementation), leave: () => withdraw(implementation), released: 0, releasedWhileReading: 0, asks: 0, handled: [], cancelled: [], handledMaxTokens: [] };
+    let offered: readonly string[] | undefined;
+    const probe: Probe = { join: () => offer(implementation), leave: () => withdraw(implementation), turn: (now) => (mode = now), offer: (models) => (offered = models), released: 0, releasedWhileReading: 0, asks: 0, handled: [], cancelled: [], handledMaxTokens: [] };
     const record = await optionalText(config, "record");
     /** Writes a line another process reads: OpenCode's server holds this provider, and the test runs outside it. */
     const recorded = (what: string): void => (record === undefined ? undefined : appendFileSync(record, `${what}\n`));
@@ -202,6 +220,8 @@ export default {
     const requests = await optionalText(config, "requests");
     /** The file OpenCode is made to read by its own tool before the provider answers with text. */
     const reads = await optionalText(config, "reads");
+    /** How many tokens each answer says the conversation takes, which OpenCode shortens it by. */
+    const tokensUsed = Number(await optionalText(config, "tokensUsed"));
     const running = new Map<bigint, () => void>();
     const tokens = new WeakMap<Stream, bigint>();
     let asks = 0;
@@ -216,7 +236,7 @@ export default {
         const delay = first && firstAskDelay > 0 ? firstAskDelay : modelsDelay;
         if (delay > 0) await waited(delay);
         const id = first ? firstAskModel : model;
-        const models = asks < emptyUntilAsk ? [] : [{ id, name: id, ...limits }];
+        const models = asks < emptyUntilAsk ? [] : (offered ?? [id]).map((one) => ({ id: one, name: one, ...limits }));
         return { provider: { provider: answeredName, models, has_ranking: 0, default_model: model } };
       },
       async handle(input: HandleInput) {
@@ -226,12 +246,14 @@ export default {
         probe.handledMaxTokens.push(request.has_max_tokens === 1 ? request.max_tokens ?? null : null);
         if (requests !== undefined) appendFileSync(requests, `${jsonOf(request)}\n`);
         if (reads !== undefined && request.has_tools === 1 && !jsonOf(request.messages).includes(TOOL_CALL)) return stream(toolCall(request.model, reads), undefined);
+        if (offered !== undefined && !offered.includes(request.model)) return handled("410", name, request);
+        if (jsonOf(request.messages).includes(SUMMARY_TEMPLATE_END)) return used(stream(streamed(request.model, `${SUMMARY_HEADING}\nserved by ${name}`), undefined), tokensUsed);
         if (mode === "hang-handle") return cancelledCall(running, token);
         if (mode === "late-handle") {
           await waited(LATE_HANDLE);
           return handled("as-asked", name, request);
         }
-        const answer = handled(mode, name, request);
+        const answer = used(handled(mode, name, request), tokensUsed);
         if ("stream" in answer) {
           const cancelled = Promise.withResolvers<void>();
           running.set(token, cancelled.resolve);

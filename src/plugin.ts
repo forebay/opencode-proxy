@@ -3,7 +3,7 @@ import { Catalog } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import type { Proxy } from "./fetch.js";
 import { ANTHROPIC_ENUM_NAMES, LOG_ENUM_NAMES, PROVIDER_ENUM_NAMES, ROUTING_ENUM_NAMES, type Anthropic, type Config, type Enums, type Log, type LogLine, type Provider, type Routing, type Session, type SessionPlan } from "./services.js";
-import { readSettings } from "./settings.js";
+import { modelMapReader, readSettings } from "./settings.js";
 import { setupOf, type OpencodePlugin } from "./setup.js";
 
 const PROVIDER_CAPABILITY = "forebay.provider";
@@ -101,10 +101,10 @@ async function started(context: PluginContext): Promise<Running> {
   const limits = await routing.limits({});
   const providers = (): Provider[] => context.capabilities.all(providerType);
   const pluginOf = (provider: Provider): string | undefined => context.capabilities.providerOf(provider);
-  const catalog = await Catalog.opened({ providers, pluginOf, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, switchedOff, writeLog, now: steadyNow });
+  const catalog = await Catalog.opened({ providers, pluginOf, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, modelMap: modelMapReader(session, settings, warn), switchedOff, writeLog, now: steadyNow });
   if (providers().length > 0) catalog.noticed();
   const unwatch = context.capabilities.watch(providerType, () => catalog.noticed());
-  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedBy: new Map(), sessionPlan: () => planOf(session, (plugin) => catalog.nameOf(plugin)), pluginOf, switchedOff, writeLog, warn };
+  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedBy: new Map(), sessionPlan: () => planOf(session, (plugin) => catalog.nameOf(plugin)), writeLog, warn };
   const unregister = context.services.register(context.service<OpencodePlugin>(OPENCODE_PLUGIN_SERVICE), setupOf(proxy));
   return { catalog, unregister, unwatch };
 }

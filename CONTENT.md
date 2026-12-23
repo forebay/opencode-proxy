@@ -155,9 +155,8 @@ answers and, before anything goes upstream or is refused, over what runtime's `s
 A host keeps the providers it began with. **One switched off meanwhile gets no prompt from that moment**, from any
 project folder, and none goes upstream for it. Before each request, and again right before a provider is called, the
 proxy asks runtime's `session` which are off, which reads the loader's settings files and nothing else. An answer that is
-running ends as it is, and a provider switched on again serves the next request. Its models leave OpenCode's list with
-the first request after it was switched off, and are back within about 2 seconds of being switched on, since the proxy
-looks for that while one is withheld. Settings that cannot be read, as while an editor writes them, leave every
+running ends as it is, and a provider switched on again serves the next request. Its models leave OpenCode's list and come
+back to it within about 2 seconds. Settings that cannot be read, as while an editor writes them, leave every
 provider as it was, and the log says so once. What is switched off is the plugin that provides a provider, whatever name
 the provider answers to be.
 
@@ -170,6 +169,25 @@ slash and an escape in the path name the same request.
 Of two providers that offer a model the user mapped to neither, the first in order serves it, but until it has answered
 which models it serves the other does. The log says once when a model moves (`beta served ..., which alpha served
 before`); a slot in the model map keeps it at one.
+
+## What changes while OpenCode runs
+
+**A model the user chooses answers from the next prompt on**, in every project folder. Before each request, and again after
+each target that failed, the proxy asks runtime's `session` for `routing.modelMap` as it stands and hands it to the catalog, so
+a prompt that runs follows the map too: one the user took out gets nothing, one they put in may be asked, and no target is
+asked twice for one prompt. A file that is cut short or gone, or that holds no map, leaves the models as they were, and the
+log says so once. The rest of the settings are read at the start.
+
+**OpenCode's list follows within about 2 seconds, without a prompt**, since OpenCode reads it before it asks the proxy anything:
+every 2 seconds the proxy looks whether the map or what is switched off changed. The map changes no name in the list, which
+holds what the providers offer; it changes the sizes, each being the smallest of the targets a model goes to
+(`served_entries`). OpenCode then shortens a conversation that is too long for a new, smaller target by itself before it
+sends the next prompt (observed with 2.5.1 and 2.6.6, `test/opencode.test.ts`). A provider that is switched off keeps
+counting with its size, so that switching one off shortens nothing.
+
+**A provider that cannot serve leaves the prompt to the next target** at a 401, 402, 403, 410, 502, 503, 504 or 529, as one that
+is limited does. After a 410, which says that a model went, the providers are asked anew for theirs, and the prompt goes to
+what the map gives over the new list.
 
 In a session with no provider and no map a loader's entry refuses a prompt itself, since nobody who took a model of this
 provider meant the upstream: the service's `isBare` tells it, and every other refusal is this proxy's, whose reason names the provider.

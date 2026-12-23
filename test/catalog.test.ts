@@ -20,7 +20,7 @@ function heldRouting(pending: Pending[], handleReleases: { count: number }): Rou
   return {
     catalog_open: async () => ({ catalog: { release: () => (handleReleases.count += 1) }, timers: [] }),
     catalog_event: () => new Promise<CatalogEventAnswer>((resolve) => pending.push({ resolve })),
-    catalog_read: async () => ({ implementations: [], providers: [], slots: [], entries: [] }),
+    catalog_read: async () => ({ implementations: [], providers: [], slots: [], entries: [], served_entries: [] }),
   } as unknown as Routing;
 }
 
@@ -46,6 +46,8 @@ const NOTHING_ANSWER: CatalogEventAnswer = { wait_round: 0, ask_round: 0, asks: 
 
 const NOTHING_SWITCHED_OFF = async (): Promise<ReadonlySet<string>> => new Set();
 
+const NOTHING_MAPPED = async (): Promise<unknown> => ({});
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -59,30 +61,30 @@ function keepingRouting(answers: CatalogEventAnswer[]): Routing {
       if (answer === undefined) throw new Error("no event is taken");
       return answer;
     },
-    catalog_read: async () => ({ implementations: ["implementation-1"], providers: [{ provider: "alpha" }], slots: [], entries: [] }),
+    catalog_read: async () => ({ implementations: ["implementation-1"], providers: [{ provider: "alpha" }], slots: [], entries: [], served_entries: [] }),
   } as unknown as Routing;
 }
 
-describe("the catalog's look at a provider that was switched off", () => {
+describe("the catalog's look at what the user chose", () => {
   const provider = { models: async () => ({ provider: { provider: "alpha" } }) } as unknown as Provider;
-  const openedWith = (answers: CatalogEventAnswer[], switchedOff: () => Promise<ReadonlySet<string>>): Promise<Catalog> =>
-    Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing: keepingRouting(answers), enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff, writeLog: () => undefined, now: () => 0 });
 
-  it("looks on for it to be switched on again after the settings refused an answer", async () => {
+  it("goes on after the settings refused an answer, reading the models anew only once something changed", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let asked = 0;
-    const catalog = await openedWith([NOTHING_ANSWER], async () => {
-      asked += 1;
-      if (asked === 2) throw new Error("refused");
-      return new Set(asked < 4 ? ["alpha"] : []);
-    });
-    await catalog.standing();
-    await catalog.withheld();
+    const routing = keepingRouting([NOTHING_ANSWER, NOTHING_ANSWER]);
+    const reported = vi.spyOn(routing, "catalog_event");
+    let looks = 0;
+    const switchedOff = async (): Promise<ReadonlySet<string>> => {
+      looks += 1;
+      if (looks === 2) throw new Error("refused");
+      return new Set(looks < 4 ? [] : ["alpha"]);
+    };
+    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, modelMap: NOTHING_MAPPED, switchedOff, writeLog: () => undefined, now: () => 0 });
 
-    for (let look = 0; look < 5; look += 1) await vi.advanceTimersByTimeAsync(2_000);
+    for (let look = 0; look < 6; look += 1) await vi.advanceTimersByTimeAsync(2_000);
 
-    expect(asked).toBe(4);
+    expect([looks, reported.mock.calls.length]).toEqual([6, 1]);
     catalog.release();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -94,7 +96,7 @@ describe("the catalog's I/O around its release", () => {
     let asks = 0;
     const provider = { models: async () => ((asks += 1), { provider: { provider: "alpha" } }) } as unknown as Provider;
     const logged: LogLine[] = [];
-    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing: heldRouting(pending, handleReleases), enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: (lines) => logged.push(...lines), now: () => 0 });
+    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing: heldRouting(pending, handleReleases), enums: ENUMS, profile: {} as RoutingProfile, settings: {}, modelMap: NOTHING_MAPPED, switchedOff: NOTHING_SWITCHED_OFF, writeLog: (lines) => logged.push(...lines), now: () => 0 });
 
     const reading = catalog.current();
     catalog.release();
@@ -121,7 +123,7 @@ describe("the catalog's answer for a provider whose models were refused", () => 
       return NOTHING_ANSWER;
     };
     const provider = { models: async () => ({ provider: { provider: "alpha" } }) } as unknown as Provider;
-    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: (lines) => logged.push(...lines), now: () => 0 });
+    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, modelMap: NOTHING_MAPPED, switchedOff: NOTHING_SWITCHED_OFF, writeLog: (lines) => logged.push(...lines), now: () => 0 });
 
     await catalog.current();
     await settledOrHung(new Promise(() => undefined));
@@ -144,7 +146,7 @@ describe("the catalog's answer for a provider whose models were refused", () => 
     const held = routing.catalog_event.bind(routing);
     routing.catalog_event = (input) => (events.push(input.argument), held(input));
     const provider = { models: () => Promise.reject(null) } as unknown as Provider;
-    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: () => undefined, now: () => 0 });
+    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, modelMap: NOTHING_MAPPED, switchedOff: NOTHING_SWITCHED_OFF, writeLog: () => undefined, now: () => 0 });
 
     const reading = catalog.current().catch((error: unknown) => error);
     pending[0]!.resolve(ASKING_ANSWER);
@@ -160,9 +162,9 @@ describe("the catalog's listeners", () => {
   it("hear a change no request waited for, once, and nothing after they stopped", async () => {
     const pending: Pending[] = [];
     const entries: CatalogModel[] = [];
-    const routing: Routing = { ...heldRouting(pending, { count: 0 }), catalog_read: async () => ({ implementations: [], providers: [], slots: [], entries: [...entries] }) };
+    const routing: Routing = { ...heldRouting(pending, { count: 0 }), catalog_read: async () => ({ implementations: [], providers: [], slots: [], entries: [...entries], served_entries: [...entries] }) };
     const provider = { models: async () => ({ provider: { provider: "alpha" } }) } as unknown as Provider;
-    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: () => undefined, now: () => 0 });
+    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, modelMap: NOTHING_MAPPED, switchedOff: NOTHING_SWITCHED_OFF, writeLog: () => undefined, now: () => 0 });
     const heard: string[][] = [];
     const stop = catalog.onChange(() => heard.push(catalog.entries.map((entry) => entry.id)));
     const reading = catalog.current().catch(() => undefined);

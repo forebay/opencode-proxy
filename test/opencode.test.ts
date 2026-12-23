@@ -264,6 +264,30 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
     expect(turns).toContainEqual(expect.objectContaining({ role: "user", content: [expect.objectContaining({ kind: 4, tool_use_id: "toolu_test" })] }));
   }, RUN_BOUND);
 
+  /** On a server that lives on, as a private one would read the changed map as it starts. */
+  it.skipIf(process.platform === "win32")("follows a changed map without a restart, shortening the conversation by itself before a smaller target gets it", async () => {
+    const small = { provider: "beta", model: "beta-small" };
+    const within = await scratch({ context: "1000000", tokensUsed: "100000" }, { upstream: NOWHERE, routing: { modelMap: { sonnet: [{ provider: "alpha", model: MODEL }] } } }, [providerInstall("beta", { model: small.model, context: "32000", output: "4000", tokensUsed: "2000" })]);
+    const asked = join(within.opencode, "asked.log");
+    writeFileSync(join(configDirectoryOf(within.home.base), "plugins", "a-counter.js"), requestCounterSource(asked));
+    const server = await startedServer(opencodeBinary(version), within.project, within.env);
+    try {
+      const run = (...more: string[]): Promise<Ran> => server.run(["run", ...more], within.project, OPENCODE_BOUND);
+      expectServed(await run("--title", "followed", "-m", MODEL_REFERENCE, "say hi"));
+      const { settings_file } = within.home.installs.find(({ id }) => id === "opencode-proxy")!;
+      const stored = JSON.parse(readFileSync(settings_file, "utf8"));
+      writeFileSync(settings_file, JSON.stringify({ ...stored, routing: { modelMap: { sonnet: [small] } } }));
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+
+      const second = await run("--continue", "-m", MODEL_REFERENCE, "say more");
+
+      expect(second.stdout, second.stderr).toContain("served by beta");
+      expect(linesOf(asked)).toEqual(["primary", "compaction", "primary"]);
+    } finally {
+      await server.stop();
+    }
+  }, RUN_BOUND);
+
   it("ends at once with the reset time when every account is limited, never asking again", async () => {
     const record = join(root!.base, `limited-${version}.log`);
     const within = await scratch({ mode: "rate-limited", record });
