@@ -29,6 +29,11 @@ export interface OpencodePlugin {
   readonly providerID: string;
   /** Whether a prompt would go upstream now, which its loader refuses in place of asking this plugin. */
   isBare(): Promise<boolean>;
+  /**
+   * Settles once every request that runs now, in any project folder, is answered to its last byte; undefined when none
+   * runs, so its loader can stop the host then and cut no answer.
+   */
+  settled(): Promise<void> | undefined;
 }
 
 /** The family an Anthropic model id names, which OpenCode finds the small model for a title by. */
@@ -100,5 +105,5 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
       return finished === undefined ? {} : { finished };
     };
   };
-  return Object.assign(setup, { providerID, isBare: () => isBare(proxy) });
+  return Object.assign(setup, { providerID, isBare: () => isBare(proxy), settled: () => running.settled() });
 }

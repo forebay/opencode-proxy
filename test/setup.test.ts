@@ -383,6 +383,20 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     expect(released()).toBe(1);
   }, RUN_BOUND);
 
+  it("tells whether a request runs until its reply was read to its end, so its loader stops the host under none", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "hang")]);
+    const { opencode } = await setUp(run);
+    const settled = (): Promise<void> | undefined => run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.settled();
+
+    expect(settled()).toBeUndefined();
+    const answering = messages(opencode, STREAMED_MESSAGES);
+    expect(settled()).toBeInstanceOf(Promise);
+    const running = settled();
+    expect(await (await answering).text()).toContain('"text":"first"');
+    await running;
+    expect(settled()).toBeUndefined();
+  }, RUN_BOUND);
+
   it("ends a request begun before a reload once OpenCode interrupts its session after it", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "hang-handle")]);
     const first = await setUp(run);

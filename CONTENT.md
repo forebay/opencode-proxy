@@ -61,7 +61,7 @@ OpenCode finds the small model for a title.
 
 OpenCode unloads and loads every plugin after one that changed, so an unload ends no request: it takes the registrations
 back and answers `finished`, which settles once none of the requests runs any more, and until then the entry keeps the
-host.
+host. `settled` answers the same at any time, so the entry finds a moment to stop the host at which no answer is cut.
 
 Every request a session makes to that provider (`primary`, `compaction`, `title` and `generate`) reaches the
 `http.request` hook, which sets the event's `response`, so OpenCode never opens a connection. OpenCode's
