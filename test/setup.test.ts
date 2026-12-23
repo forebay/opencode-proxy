@@ -288,9 +288,9 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
   }, RUN_BOUND);
 
   it("lists a model a provider gained after the setup, in each project folder still loaded", async () => {
-    const now = Date.now;
+    const now = performance.now.bind(performance);
     let later = 0;
-    vi.spyOn(Date, "now").mockImplementation(() => now() + later);
+    vi.spyOn(performance, "now").mockImplementation(() => now() + later);
     const run = await started([proxyInstall(), providerInstall("alpha", "plain", { firstAskModel: "claude-first" })]);
     const [first, second] = [await setUp(run), await setUp(run)];
     const listed = ({ opencode }: Folder): string[] => opencode.registered().models.map((model) => model.id);
