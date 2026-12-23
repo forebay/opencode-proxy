@@ -60,12 +60,13 @@ function logWriter(log: Log, enums: Enums): (lines: readonly LogLine[]) => void 
 
 /**
  * The providers this session was to run as they stand now, or why that cannot be told, which C never takes for none.
+ * Each is told by the provider `nameOf` answers for its plugin.
  * @implNote Each member is named, since a struct of the binding refuses one it does not declare.
  */
-async function planOf(session: Session): Promise<SessionPlan> {
+async function planOf(session: Session, nameOf: (plugin: string) => string): Promise<SessionPlan> {
   try {
     const { plugins } = await session.providers_of({ argument: { service: PROVIDER_CAPABILITY } });
-    return { providers: plugins.map(({ id, is_serving, is_awaited, is_next_session, is_switched_off, reason }) => ({ id, is_serving, is_awaited, is_next_session, is_switched_off, reason })) };
+    return { providers: plugins.map(({ id, is_serving, is_awaited, is_next_session, is_switched_off, reason }) => ({ id: nameOf(id), is_serving, is_awaited, is_next_session, is_switched_off, reason })) };
   } catch (error) {
     const { detail, fix } = error as { detail?: string | null; fix?: string | null };
     return { providers: [], unknown: detail ?? messageOf(error), ...(fix ? { unknown_fix: fix } : {}) };
@@ -73,7 +74,7 @@ async function planOf(session: Session): Promise<SessionPlan> {
 }
 
 /**
- * Answers the providers switched off as the settings say at each call, telling the log once when they cannot be read.
+ * Answers the plugins switched off as the settings say at each call, telling the log once when they cannot be read.
  * @implNote Until they can be read again what they last said holds, so a file cut short switches nothing.
  */
 function switchedOffReader(session: Session, warn: (message: string) => void): () => Promise<ReadonlySet<string>> {
@@ -99,10 +100,11 @@ async function started(context: PluginContext): Promise<Running> {
   const switchedOff = switchedOffReader(session, warn);
   const limits = await routing.limits({});
   const providers = (): Provider[] => context.capabilities.all(providerType);
-  const catalog = await Catalog.opened({ providers, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, switchedOff, writeLog, now: steadyNow });
+  const pluginOf = (provider: Provider): string | undefined => context.capabilities.providerOf(provider);
+  const catalog = await Catalog.opened({ providers, pluginOf, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, switchedOff, writeLog, now: steadyNow });
   if (providers().length > 0) catalog.noticed();
   const unwatch = context.capabilities.watch(providerType, () => catalog.noticed());
-  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedBy: new Map(), sessionPlan: () => planOf(session), switchedOff, writeLog, warn };
+  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedBy: new Map(), sessionPlan: () => planOf(session, (plugin) => catalog.nameOf(plugin)), pluginOf, switchedOff, writeLog, warn };
   const unregister = context.services.register(context.service<OpencodePlugin>(OPENCODE_PLUGIN_SERVICE), setupOf(proxy));
   return { catalog, unregister, unwatch };
 }

@@ -18,7 +18,9 @@ export interface CatalogOptions {
   readonly enums: RoutingEnums;
   readonly profile: RoutingProfile;
   readonly settings: unknown;
-  /** The providers the user switched off by now, by the name each answers to be. */
+  /** The plugin that provides the implementation, undefined once it is no longer offered. */
+  readonly pluginOf: (provider: Provider) => string | undefined;
+  /** The plugins the user switched off by now. */
   readonly switchedOff: () => Promise<ReadonlySet<string>>;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   readonly now: () => number;
@@ -69,8 +71,8 @@ export class Catalog {
   readonly #timers = new Map<string, NodeJS.Timeout>();
   readonly #parked = new Map<number, (() => void)[]>();
   readonly #names = new WeakMap<Provider, string>();
-  /** Which provider each implementation answered to be. */
-  readonly #answeredAs = new WeakMap<Provider, string>();
+  /** The provider each plugin's implementation answered to be. */
+  readonly #answeredBy = new Map<string, string>();
   readonly #listeners = new Set<() => void>();
   readonly #assumed = new Set<string>();
   #withheld: ReadonlySet<string> = new Set();
@@ -110,12 +112,7 @@ export class Catalog {
    */
   async withheld(): Promise<void> {
     this.#withheld = await this.#options.switchedOff();
-    if (this.#released || this.#looking !== undefined || !this.#options.providers().some((provider) => this.#isWithheld(provider))) return;
-    this.#looking = setTimeout(() => {
-      this.#looking = undefined;
-      void this.#lookedAgain().catch((error: unknown) => this.#warn(error));
-    }, SWITCHED_ON_LOOK_MILLISECONDS);
-    this.#looking.unref();
+    this.#lookLater();
   }
 
   /**
@@ -135,6 +132,11 @@ export class Catalog {
   /** The models as they were last read, the settings' sizes standing in for those no provider stated. */
   get entries(): readonly CatalogModel[] {
     return this.#entries;
+  }
+
+  /** The provider the plugin answered to be, as the model map and the listing name it; its own name until it answered. */
+  nameOf(plugin: string): string {
+    return this.#answeredBy.get(plugin) ?? plugin;
   }
 
   /** Calls `listener` whenever `entries` changed, until the answered function is called. */
@@ -174,8 +176,17 @@ export class Catalog {
   }
 
   #isWithheld(provider: Provider): boolean {
-    const name = this.#answeredAs.get(provider);
-    return name !== undefined && this.#withheld.has(name);
+    const plugin = this.#options.pluginOf(provider);
+    return plugin === undefined || this.#withheld.has(plugin);
+  }
+
+  #lookLater(): void {
+    if (this.#released || this.#looking !== undefined || !this.#options.providers().some((provider) => this.#isWithheld(provider))) return;
+    this.#looking = setTimeout(() => {
+      this.#looking = undefined;
+      void this.#lookedAgain().catch(() => this.#lookLater());
+    }, SWITCHED_ON_LOOK_MILLISECONDS);
+    this.#looking.unref();
   }
 
   async #lookedAgain(): Promise<void> {
@@ -193,9 +204,9 @@ export class Catalog {
       const provider = this.#byName.get(implementation);
       if (provider === undefined) return;
       byName.set(names[index]!, provider);
-      this.#answeredAs.set(provider, names[index]!);
+      const plugin = this.#options.pluginOf(provider);
+      if (plugin !== undefined) this.#answeredBy.set(plugin, names[index]!);
     });
-    if (names.some((name) => this.#withheld.has(name))) return this.standing();
     const listed = listedModels(read.entries, statedModels(read.providers));
     this.#keep(read.entries, listed);
     return { names, byName, catalog: read.providers, slots: read.slots, listed };

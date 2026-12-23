@@ -184,6 +184,8 @@ export default {
     const name = await text(config, "name");
     if (mode === "fails-to-start") throw new Error(`${name} has no key`);
     const model = await text(config, "model");
+    /** The provider's name in the catalog, which need not be its plugin's. */
+    const answeredName = (await optionalText(config, "answersAs")) ?? name;
     const modelsDelay = Number(await optionalText(config, "modelsDelay"));
     const emptyUntilAsk = Number(await optionalText(config, "emptyUntilAsk"));
     const activateDelay = Number(await optionalText(config, "activateDelay"));
@@ -215,7 +217,7 @@ export default {
         if (delay > 0) await waited(delay);
         const id = first ? firstAskModel : model;
         const models = asks < emptyUntilAsk ? [] : [{ id, name: id, ...limits }];
-        return { provider: { provider: name, models, has_ranking: 0, default_model: model } };
+        return { provider: { provider: answeredName, models, has_ranking: 0, default_model: model } };
       },
       async handle(input: HandleInput) {
         const { request, token } = input.argument;

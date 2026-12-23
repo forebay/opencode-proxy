@@ -50,6 +50,42 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** A routing that reads alpha and gives `answers` to the events in turn, refusing any after them. */
+function keepingRouting(answers: CatalogEventAnswer[]): Routing {
+  return {
+    catalog_open: async () => ({ catalog: { release: () => undefined }, timers: [] }),
+    catalog_event: async () => {
+      const answer = answers.shift();
+      if (answer === undefined) throw new Error("no event is taken");
+      return answer;
+    },
+    catalog_read: async () => ({ implementations: ["implementation-1"], providers: [{ provider: "alpha" }], slots: [], entries: [] }),
+  } as unknown as Routing;
+}
+
+describe("the catalog's look at a provider that was switched off", () => {
+  const provider = { models: async () => ({ provider: { provider: "alpha" } }) } as unknown as Provider;
+  const openedWith = (answers: CatalogEventAnswer[], switchedOff: () => Promise<ReadonlySet<string>>): Promise<Catalog> =>
+    Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing: keepingRouting(answers), enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff, writeLog: () => undefined, now: () => 0 });
+
+  it("looks on for it to be switched on again after the settings refused an answer", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let asked = 0;
+    const catalog = await openedWith([NOTHING_ANSWER], async () => {
+      asked += 1;
+      if (asked === 2) throw new Error("refused");
+      return new Set(asked < 4 ? ["alpha"] : []);
+    });
+    await catalog.standing();
+    await catalog.withheld();
+
+    for (let look = 0; look < 5; look += 1) await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(asked).toBe(4);
+    catalog.release();
+  });
+});
+
 describe("the catalog's I/O around its release", () => {
   it("lets a request whose READ was in flight at the release read now, setting no timer and starting no ask", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -58,7 +94,7 @@ describe("the catalog's I/O around its release", () => {
     let asks = 0;
     const provider = { models: async () => ((asks += 1), { provider: { provider: "alpha" } }) } as unknown as Provider;
     const logged: LogLine[] = [];
-    const catalog = await Catalog.opened({ providers: () => [provider], routing: heldRouting(pending, handleReleases), enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: (lines) => logged.push(...lines), now: () => 0 });
+    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing: heldRouting(pending, handleReleases), enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: (lines) => logged.push(...lines), now: () => 0 });
 
     const reading = catalog.current();
     catalog.release();
@@ -85,7 +121,7 @@ describe("the catalog's answer for a provider whose models were refused", () => 
       return NOTHING_ANSWER;
     };
     const provider = { models: async () => ({ provider: { provider: "alpha" } }) } as unknown as Provider;
-    const catalog = await Catalog.opened({ providers: () => [provider], routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: (lines) => logged.push(...lines), now: () => 0 });
+    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: (lines) => logged.push(...lines), now: () => 0 });
 
     await catalog.current();
     await settledOrHung(new Promise(() => undefined));
@@ -108,7 +144,7 @@ describe("the catalog's answer for a provider whose models were refused", () => 
     const held = routing.catalog_event.bind(routing);
     routing.catalog_event = (input) => (events.push(input.argument), held(input));
     const provider = { models: () => Promise.reject(null) } as unknown as Provider;
-    const catalog = await Catalog.opened({ providers: () => [provider], routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: () => undefined, now: () => 0 });
+    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: () => undefined, now: () => 0 });
 
     const reading = catalog.current().catch((error: unknown) => error);
     pending[0]!.resolve(ASKING_ANSWER);
@@ -126,7 +162,7 @@ describe("the catalog's listeners", () => {
     const entries: CatalogModel[] = [];
     const routing: Routing = { ...heldRouting(pending, { count: 0 }), catalog_read: async () => ({ implementations: [], providers: [], slots: [], entries: [...entries] }) };
     const provider = { models: async () => ({ provider: { provider: "alpha" } }) } as unknown as Provider;
-    const catalog = await Catalog.opened({ providers: () => [provider], routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: () => undefined, now: () => 0 });
+    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, switchedOff: NOTHING_SWITCHED_OFF, writeLog: () => undefined, now: () => 0 });
     const heard: string[][] = [];
     const stop = catalog.onChange(() => heard.push(catalog.entries.map((entry) => entry.id)));
     const reading = catalog.current().catch(() => undefined);

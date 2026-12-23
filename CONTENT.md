@@ -158,7 +158,8 @@ proxy asks runtime's `session` which are off, which reads the loader's settings 
 running ends as it is, and a provider switched on again serves the next request. Its models leave OpenCode's list with
 the first request after it was switched off, and are back within about 2 seconds of being switched on, since the proxy
 looks for that while one is withheld. Settings that cannot be read, as while an editor writes them, leave every
-provider as it was, and the log says so once. A provider counts as the plugin whose id it gives as its name.
+provider as it was, and the log says so once. What is switched off is the plugin that provides a provider, whatever name
+the provider answers to be.
 
 A count of tokens is answered as its message would be, but for a model that is served with an estimate made here, which
 the log says; a batch and any other prompt is a 400 but in that one case, and so is every other request that came with a

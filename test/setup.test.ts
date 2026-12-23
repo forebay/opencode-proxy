@@ -700,6 +700,26 @@ describe("a provider the user switches off while OpenCode runs", () => {
     expect(await text(opencode)).toContain("served by alpha");
   }, RUN_BOUND);
 
+  it("is known by its plugin, whatever name it answers to be", async () => {
+    const chain = [{ provider: "alias", model: MODEL }, { provider: "beta", model: MODEL }];
+    const run = await started([proxyInstall({ routing: { modelMap: { default: chain } } }), providerInstall("alpha", "plain", { answersAs: "alias" }), providerInstall("beta", "plain")]);
+    const { opencode } = await setUp(run);
+    expect(await text(opencode)).toContain("served by alpha");
+    disable(run.home, "alpha");
+    expect(await text(opencode)).toContain("served by beta");
+    switched(run.home, "alpha", true);
+    expect(await text(opencode)).toContain("served by alpha");
+  }, RUN_BOUND);
+
+  it("is named in the refusal as the model map names it", async () => {
+    const run = await started([proxyInstall(mapped({ default: `alias/${MODEL}` })), providerInstall("alpha", "plain", { answersAs: "alias" })]);
+    const { opencode } = await setUp(run);
+    expect(await text(opencode)).toContain("served by alpha");
+    disable(run.home, "alpha");
+    await expectRefused(await messages(opencode, MESSAGES), REFUSAL.replace("alpha", "alias"));
+    expect(tokensOf(run, "alpha")!.handled).toHaveLength(1);
+  }, RUN_BOUND);
+
   it("ends an answer that is running as it is", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "hang")]);
     const { opencode } = await setUp(run);
