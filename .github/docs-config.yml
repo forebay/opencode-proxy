@@ -1,5 +1,7 @@
 kind: generic
-description: The OpenCode proxy, a weivel plugin that runs inside OpenCode and asks forebay-library's C for every decision
-badges:
-  - npm-version
-  - npm-downloads
+description: "Runs inside OpenCode and sends each of its requests to the AI provider that serves the model."
+sections:
+  - title
+  - description
+  - content
+  - license-badge

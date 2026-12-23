@@ -1,4 +1,37 @@
-The proxy OpenCode talks to, inside OpenCode's own process. It is a weivel plugin that registers one service for
+The models of every provider appear in OpenCode's own list. When a provider fails or reaches its limit, the proxy
+answers with the reason or goes on with the next provider the user chose.
+
+## Part of
+
+- **spisor** installs and runs plugins for AI tools; its program `spisor-host` is in
+  [spisor/library](https://github.com/spisor/library).
+- **forebay** is the AI proxy built on it: a loader for each tool, a proxy for each tool, and the providers as plugins.
+  [opencode-loader](https://github.com/forebay/opencode-loader) brings this proxy into OpenCode, and
+  [forebay-library](https://github.com/forebay/forebay-library) makes the decisions.
+
+## State
+
+Not released, and nobody has it installed yet. The versions up to 2.2.0 on GitHub are an older, different program, and
+the npm package `opencode-proxy` belongs to someone else.
+
+## Build and test
+
+You need Node.js 22 or newer, CMake, a C compiler and [naula](https://github.com/naula/naula), which checks out the
+other repositories at the commits `repo.json` names.
+
+```
+naula siblings
+npm ci --prefix siblings/typescript
+npm run build --prefix siblings/typescript
+npm ci
+npm test
+```
+
+## Reference
+
+The rest is for people who work on this repository or build on it.
+
+It is a weivel plugin that registers one service for
 OpenCode's plugin API and asks forebay-library's C for every decision: what a request is, how its body reads, which
 provider serves it, what to do when one fails and how each reply is written. The plugin holds only the I/O and the
 order of the calls. It opens no socket, stores no credential and writes no OpenCode file.

@@ -1,7 +1,7 @@
 {
   "name": "opencode-proxy",
   "version": "3.0.0",
-  "description": "The OpenCode proxy, a weivel plugin that runs inside OpenCode's process and asks forebay-library's C for every decision.",
+  "description": "Runs inside OpenCode and sends each of its requests to the AI provider that serves the model.",
   "main": "dist/plugin.js",
   "type": "module",
   "license": "MIT",
