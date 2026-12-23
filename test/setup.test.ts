@@ -776,6 +776,59 @@ describe("a provider the user switches off while OpenCode runs", () => {
   }, RUN_BOUND);
 });
 
+describe("a model the user gave to their own login, which only another application can use", () => {
+  const OWN = { ownLogin: true };
+  const ALPHA = { provider: "alpha", model: MODEL };
+  const mapOf = (...chain: object[]): Record<string, unknown> => ({ routing: { modelMap: { sonnet: chain } } });
+  const REASON = `${MODEL} goes to your own login, but this proxy cannot send to the application's own service: map the model to another target in the interface`;
+
+  it.each([
+    ["with a provider that offers it", () => [providerInstall("alpha", "plain")]],
+    ["with no provider at all", () => []],
+  ])("is refused with that reason when nothing else is chosen, %s", async (_, providers) => {
+    const run = await started([proxyInstall(mapOf(OWN)), ...providers()]);
+    const { opencode } = await setUp(run);
+
+    await expectRefused(await messages(opencode, MESSAGES), REASON);
+    await askedForEverything(opencode);
+
+    expect(upstream.received).toEqual([]);
+    expect(tokensOf(run, "alpha")?.handled ?? []).toEqual([]);
+    expect(await run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+  }, RUN_BOUND);
+
+  it("goes to the next target", async () => {
+    const run = await started([proxyInstall(mapOf(OWN, ALPHA)), providerInstall("alpha", "plain")]);
+    const { opencode } = await setUp(run);
+
+    expect(await (await messages(opencode, MESSAGES)).text()).toContain("served by alpha");
+    await askedForEverything(opencode);
+
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+
+  it("leaves a provider's own model to that provider when only the default goes there", async () => {
+    const run = await started([proxyInstall({ routing: { modelMap: { default: [OWN] } } }), providerInstall("alpha", "plain", { model: "small" })]);
+    const { opencode } = await setUp(run);
+
+    expect(await (await messages(opencode, asking("small"))).text()).toContain("served by alpha");
+    await expectRefused(await messages(opencode, MESSAGES), REASON);
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+
+  it("ends with the limit of the target before it", async () => {
+    const run = await started([proxyInstall(mapOf(ALPHA, OWN)), providerInstall("alpha", "rate-limited")]);
+    const { opencode } = await setUp(run);
+
+    const answer = await messages(opencode, MESSAGES);
+    const body = await answer.text();
+
+    expect(answer.status, body).toBe(429);
+    expect(JSON.parse(body).error.message).toContain("You've hit your usage limit");
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+});
+
 describe("what the proxy sends upstream", () => {
   it.each([
     ["nothing", {}],
