@@ -35,14 +35,15 @@ export class Relay {
         if (next === undefined) return undefined;
         pending = undefined;
         if (next.kind === this.#enums.connector.forebay_connector_next_kind.FOREBAY_CONNECTOR_NEXT_EVENT) {
-          await this.#written((encoder) => this.#anthropic.stream_encode({ argument: { encoder, events: [next.event] } }));
+          const body = await this.#encoded((encoder) => this.#anthropic.stream_encode({ argument: { encoder, events: [next.event] } })).catch(messageOf);
+          if (typeof body === "string") return this.#failed(body);
+          await this.#sent(body);
         } else if (next.kind === this.#enums.connector.forebay_connector_next_kind.FOREBAY_CONNECTOR_NEXT_END) {
           await this.#written((encoder) => this.#anthropic.stream_encode_finish({ argument: { encoder, events: [] } }));
           this.#outlet.end();
           return { kind: this.#enums.routing.forebay_report_kind.FOREBAY_REPORT_STREAMED };
         } else {
-          if (!this.#wrote) this.release();
-          return { kind: this.#enums.routing.forebay_report_kind.FOREBAY_REPORT_STREAM_FAILED, after_bytes: this.#wrote ? 1 : 0, message: next.failure ?? UNKNOWN_ANSWER };
+          return this.#failed(next.failure ?? UNKNOWN_ANSWER);
         }
       }
       return undefined;
@@ -50,6 +51,12 @@ export class Relay {
       await pending;
       await released(connector, stream);
     }
+  }
+
+  /** The report of a stream that broke, which also one does whose event no encoder of this version can write. */
+  #failed(message: string): Report {
+    if (!this.#wrote) this.release();
+    return { kind: this.#enums.routing.forebay_report_kind.FOREBAY_REPORT_STREAM_FAILED, after_bytes: this.#wrote ? 1 : 0, message: message };
   }
 
   /** Writes the IR error event C names after a stream failed past its first byte, and ends the stream. */
@@ -81,8 +88,15 @@ export class Relay {
   }
 
   async #written(encode: (encoder: Handle) => Promise<Body>): Promise<void> {
+    await this.#sent(await this.#encoded(encode));
+  }
+
+  async #encoded(encode: (encoder: Handle) => Promise<Body>): Promise<Body> {
     this.#encoder ??= await this.#anthropic.stream_encoder_open({});
-    const body = await encode(this.#encoder);
+    return encode(this.#encoder);
+  }
+
+  async #sent(body: Body): Promise<void> {
     if (body.bytes.length === 0) return;
     if (!this.#wrote) this.#outlet.head(body.status, body.headers);
     this.#wrote = true;
@@ -95,7 +109,7 @@ function nextOf(connector: Connector, stream: unknown, token: bigint, enums: Con
 }
 
 /** Frees the stream through the contract's `release_stream` when the provider offers it, or a handle's own release. */
-async function released(connector: Connector, stream: unknown): Promise<void> {
+export async function released(connector: Connector, stream: unknown): Promise<void> {
   try {
     if (typeof connector.release_stream === "function") {
       await connector.release_stream({ stream });

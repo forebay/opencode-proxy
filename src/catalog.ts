@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { messageOf } from "./error-message.js";
-import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogReadAnswer, CatalogTimer, Handle, LogLine, Connector, Routing, RoutingEnums, RoutingProfile, Slot } from "./services.js";
+import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogReadAnswer, CatalogTimer, Handle, LogLine, Connector, Routing, RoutingEnums, RoutingProfile, Slot, Pair } from "./services.js";
 
 /** What routing reads of the providers as the catalog stands. */
 export interface Snapshot {
@@ -185,9 +185,10 @@ export class Catalog {
     return this.#isWithheld(first) ? `the provider ${name} was switched off` : first;
   }
 
-  /** The names, in lower case, of the client's headers a request to the connector depends on. */
-  headersAskedBy(connector: Connector): ReadonlySet<string> {
-    return this.#askedHeaders.get(connector) ?? new Set();
+  /** Those of the client's headers the connector asked for, the only ones it is handed: any other may tell of the user. */
+  headersFor(connector: Connector, headers: readonly Pair[]): Pair[] {
+    const asked = this.#askedHeaders.get(connector);
+    return headers.filter(({ name }) => asked?.has(name.toLowerCase()));
   }
 
   /** Calls `listener` whenever `entries` changed, until the answered function is called. */
@@ -379,7 +380,7 @@ export class Catalog {
     try {
       const connector = this.#byName.get(implementation)!;
       const { provider, models, has_ranking, ranking, default_model, asked_headers } = await connector.models({});
-      this.#askedHeaders.set(connector, new Set(asked_headers));
+      this.#askedHeaders.set(connector, new Set((asked_headers ?? []).map((name) => name.toLowerCase())));
       facts = { kind: this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_ANSWERED, round, implementation, models: { provider, models, has_ranking, ranking, default_model } };
     } catch (error) {
       facts = { kind: this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_ANSWERED, round, implementation, failed: 1, message: detailOrMessageOf(error) };

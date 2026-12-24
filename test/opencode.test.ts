@@ -254,8 +254,7 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
     expectServed(await opencode(version, within, ["run", "--auto", "-m", `forebay/${model}`, "read the note"]));
 
     const decoded = linesOf(requests).map((line) => JSON.parse(line) as { model: string; messages: { role: string; content: object[] }[]; header_names: string[] });
-    const ownIds = decoded.flatMap(({ header_names }) => header_names.filter((name) => /^x-(opencode|session|parent)/.test(name)));
-    expect(new Set(ownIds), "the one of OpenCode's ids the connector asked for").toEqual(new Set(["x-opencode-session"]));
+    for (const { header_names } of decoded) expect(header_names, "only what the connector asked for").toEqual(["x-opencode-session"]);
     expect(new Set(linesOf(kinds))).toEqual(new Set(["title", "primary", "compaction"]));
     expect(decoded).toHaveLength(linesOf(kinds).length);
     const turns = decoded.flatMap(({ messages }) => messages);
