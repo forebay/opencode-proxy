@@ -84,6 +84,8 @@ export class Catalog {
   readonly #assumed = new Set<string>();
   #withheld: ReadonlySet<string> = new Set();
   #settings: unknown;
+  #begunReading = 0;
+  #takenReading = 0;
   #looking: NodeJS.Timeout | undefined;
   #entries: readonly CatalogModel[] = [];
   #byName = new Map<string, Provider>();
@@ -119,9 +121,15 @@ export class Catalog {
   /**
    * Has routing go by what the user chose by now, from the next read on: the model map, and the providers switched off, which
    * it takes for ones that are not there.
+   * @implNote Requests share the catalog, so of two readings at once the one begun later counts, whichever ends first.
    */
   async follow(): Promise<void> {
-    [this.#withheld, this.#settings] = await Promise.all([this.#options.switchedOff(), this.#options.modelMap()]);
+    const reading = (this.#begunReading += 1);
+    const [withheld, settings] = await Promise.all([this.#options.switchedOff(), this.#options.modelMap()]);
+    if (reading < this.#takenReading) return;
+    this.#takenReading = reading;
+    this.#withheld = withheld;
+    this.#settings = settings;
   }
 
   /** Has the providers asked anew for their models, once one says that a model it listed is no more. */

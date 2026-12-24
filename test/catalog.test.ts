@@ -88,6 +88,27 @@ describe("the catalog's look at what the user chose", () => {
   });
 });
 
+describe("the catalog's reading of what the user chose", () => {
+  it("never puts an older one over a newer, whichever ends first", async () => {
+    const answers: ((ids: ReadonlySet<string>) => void)[] = [];
+    const offered: (readonly string[] | undefined)[] = [];
+    const routing = heldRouting([], { count: 0 });
+    routing.catalog_event = async ({ argument }) => (offered.push(argument.implementations), NOTHING_ANSWER);
+    const provider = {} as Provider;
+    const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, modelMap: async () => ({}), switchedOff: () => new Promise((resolve) => answers.push(resolve)), writeLog: () => undefined, now: () => 0 });
+    const [older, newer] = [catalog.follow(), catalog.follow()];
+
+    answers[1]!(new Set(["alpha"]));
+    await newer;
+    answers[0]!(new Set());
+    await older;
+    await catalog.standing();
+
+    expect(offered).toEqual([[]]);
+    catalog.release();
+  });
+});
+
 describe("the catalog's I/O around its release", () => {
   it("lets a request whose READ was in flight at the release read now, setting no timer and starting no ask", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
