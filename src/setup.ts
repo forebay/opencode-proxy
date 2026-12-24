@@ -1,5 +1,5 @@
 import { messageOf } from "./error-message.js";
-import { answered, type Proxy } from "./fetch.js";
+import { answered, isBare, type Proxy } from "./fetch.js";
 import type { ModelInfo, OpencodeContext } from "./opencode.js";
 import { HEARD_EVENTS, RunningRequests } from "./running-requests.js";
 import type { CatalogModel } from "./services.js";
@@ -27,6 +27,13 @@ export interface OpencodePlugin {
   (context: OpencodeContext): Promise<() => Promise<Unloaded>>;
   /** The provider the setup adds, so its loader can tell a missing model of this provider from another's. */
   readonly providerID: string;
+  /** Whether a prompt would go upstream now, which its loader refuses in place of asking this plugin. */
+  isBare(): Promise<boolean>;
+  /**
+   * Settles once every request that runs now, in any project folder, is answered to its last byte; undefined when none
+   * runs, so its loader can stop the host then and cut no answer.
+   */
+  settled(): Promise<void> | undefined;
 }
 
 /** The family an Anthropic model id names, which OpenCode finds the small model for a title by. */
@@ -98,5 +105,5 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
       return finished === undefined ? {} : { finished };
     };
   };
-  return Object.assign(setup, { providerID });
+  return Object.assign(setup, { providerID, isBare: () => isBare(proxy), settled: () => running.settled() });
 }

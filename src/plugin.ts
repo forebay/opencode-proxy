@@ -1,8 +1,9 @@
 import type { PluginContext } from "@weivel/typescript/context";
 import { Catalog } from "./catalog.js";
+import { messageOf } from "./error-message.js";
 import type { Proxy } from "./fetch.js";
-import { ANTHROPIC_ENUM_NAMES, LOG_ENUM_NAMES, PROVIDER_ENUM_NAMES, ROUTING_ENUM_NAMES, type Anthropic, type Config, type Enums, type Log, type LogLine, type Provider, type Routing } from "./services.js";
-import { readSettings } from "./settings.js";
+import { ANTHROPIC_ENUM_NAMES, LOG_ENUM_NAMES, PROVIDER_ENUM_NAMES, ROUTING_ENUM_NAMES, type Anthropic, type Config, type Enums, type Log, type LogLine, type Provider, type Routing, type Session, type SessionPlan } from "./services.js";
+import { modelMapReader, readSettings } from "./settings.js";
 import { setupOf, type OpencodePlugin } from "./setup.js";
 
 const PROVIDER_CAPABILITY = "forebay.provider";
@@ -14,6 +15,14 @@ interface Running {
   readonly catalog: Catalog;
   readonly unregister: () => void;
   readonly unwatch: () => void;
+}
+
+/**
+ * Epoch milliseconds that only run forward.
+ * @implNote The catalog tells how long it waited for a provider by them, and a system sets its clock back while running.
+ */
+function steadyNow(): number {
+  return performance.timeOrigin + performance.now();
 }
 
 function required<Service>(context: PluginContext, id: string): Service {
@@ -49,20 +58,53 @@ function logWriter(log: Log, enums: Enums): (lines: readonly LogLine[]) => void 
   };
 }
 
+/**
+ * The providers this session was to run as they stand now, or why that cannot be told, which C never takes for none.
+ * Each is told by the provider `nameOf` answers for its plugin.
+ * @implNote Each member is named, since a struct of the binding refuses one it does not declare.
+ */
+async function planOf(session: Session, nameOf: (plugin: string) => string): Promise<SessionPlan> {
+  try {
+    const { plugins } = await session.providers_of({ argument: { service: PROVIDER_CAPABILITY } });
+    return { providers: plugins.map(({ id, is_serving, is_awaited, is_next_session, is_switched_off, reason }) => ({ id: nameOf(id), is_serving, is_awaited, is_next_session, is_switched_off, reason })) };
+  } catch (error) {
+    const { detail, fix } = error as { detail?: string | null; fix?: string | null };
+    return { providers: [], unknown: detail ?? messageOf(error), ...(fix ? { unknown_fix: fix } : {}) };
+  }
+}
+
+/**
+ * Answers the plugins switched off as the settings say at each call, telling the log once when they cannot be read.
+ * @implNote Until they can be read again what they last said holds, so a file cut short switches nothing.
+ */
+function switchedOffReader(session: Session, warn: (message: string) => void): () => Promise<ReadonlySet<string>> {
+  let warned: string | undefined;
+  return async () => {
+    const { ids, unread } = await session.switched_off({});
+    if (unread && unread !== warned) warn(`${unread}, so every provider stays switched on or off as it was`);
+    warned = unread ?? undefined;
+    return new Set(ids);
+  };
+}
+
 async function started(context: PluginContext): Promise<Running> {
   const routing = required<Routing>(context, "routing");
   const anthropic = required<Anthropic>(context, "anthropic");
   const log = required<Log>(context, "weivel.log");
+  const session = required<Session>(context, "session");
   const enums = enumsOf(context, { routing, anthropic, log });
   const settings = await readSettings(required<Config>(context, "weivel.config"));
   const providerType = context.capability<Provider>(PROVIDER_CAPABILITY);
   const writeLog = logWriter(log, enums);
+  const warn = (message: string): void => writeLog([{ level: enums.routing.forebay_log_level.FOREBAY_LOG_WARN, message }]);
+  const switchedOff = switchedOffReader(session, warn);
   const limits = await routing.limits({});
   const providers = (): Provider[] => context.capabilities.all(providerType);
-  const catalog = await Catalog.opened({ providers, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, writeLog, now: Date.now });
+  const pluginOf = (provider: Provider): string | undefined => context.capabilities.providerOf(provider);
+  const catalog = await Catalog.opened({ providers, pluginOf, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, modelMap: modelMapReader(session, settings, warn), switchedOff, writeLog, now: steadyNow });
   if (providers().length > 0) catalog.noticed();
   const unwatch = context.capabilities.watch(providerType, () => catalog.noticed());
-  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedBy: new Map(), writeLog, warn: (message) => writeLog([{ level: enums.routing.forebay_log_level.FOREBAY_LOG_WARN, message }]) };
+  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedBy: new Map(), sessionPlan: () => planOf(session, (plugin) => catalog.nameOf(plugin)), writeLog, warn };
   const unregister = context.services.register(context.service<OpencodePlugin>(OPENCODE_PLUGIN_SERVICE), setupOf(proxy));
   return { catalog, unregister, unwatch };
 }
@@ -79,7 +121,7 @@ function proxyPlugin(): { activate(context: PluginContext): Promise<void>; deact
       if (stopping === undefined) return;
       stopping.unregister();
       stopping.unwatch();
-      stopping.catalog.release();
+      await stopping.catalog.release();
     },
   };
 }

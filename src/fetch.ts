@@ -2,7 +2,7 @@ import type { Catalog } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import { BodyTooLarge, bodyOf, Outlet, pairsOf } from "./outlet.js";
 import { passThrough, type Undecoded } from "./pass-through.js";
-import type { Anthropic, Body, CatalogModel, Enums, LimitsAnswer, LogLine, RouteAnswer, Routing } from "./services.js";
+import type { Anthropic, Body, CatalogModel, Enums, LimitsAnswer, LogLine, RouteAnswer, Routing, SessionPlan } from "./services.js";
 import type { ProxySettings } from "./settings.js";
 import { walk, type Walked } from "./walk.js";
 
@@ -14,6 +14,7 @@ export interface Proxy {
   readonly limits: LimitsAnswer;
   readonly catalog: Catalog;
   readonly servedBy: Map<string, string>;
+  readonly sessionPlan: () => Promise<SessionPlan>;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   /** Logs a warning of the plugin's own. */
   readonly warn: (message: string) => void;
@@ -39,9 +40,9 @@ function modelIdOf(lookup: string): string {
   }
 }
 
-async function models(proxy: Proxy, outlet: Outlet, lookup: string | undefined, entries: readonly CatalogModel[]): Promise<void> {
-  if (lookup === undefined) written(outlet, await proxy.anthropic.model_listing({ argument: { models: entries } }));
-  else written(outlet, await proxy.anthropic.model_lookup({ argument: { models: entries, id: modelIdOf(lookup) } }));
+async function models(proxy: Proxy, outlet: Outlet, lookup: string | undefined, listed: readonly CatalogModel[]): Promise<void> {
+  if (lookup === undefined) written(outlet, await proxy.anthropic.model_listing({ argument: { models: listed } }));
+  else written(outlet, await proxy.anthropic.model_lookup({ argument: { models: listed, id: modelIdOf(lookup) } }));
 }
 
 /** A request the proxy answers itself, unless C sends it upstream as it came. */
@@ -64,8 +65,8 @@ async function walkedOf(proxy: Proxy, { kind: route, model_id }: RouteAnswer, re
   const operations = proxy.enums.routing.forebay_operation;
   if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MESSAGES) return decoded(proxy, request, body, outlet, operations.FOREBAY_OPERATION_MESSAGE);
   if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_COUNT_TOKENS) return decoded(proxy, request, body, outlet, operations.FOREBAY_OPERATION_COUNT_TOKENS);
-  if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MODEL_LIST) return answeredHere(proxy, request, (entries) => models(proxy, outlet, undefined, entries));
-  if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MODEL_LOOKUP) return answeredHere(proxy, request, (entries) => models(proxy, outlet, model_id!, entries));
+  if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MODEL_LIST) return answeredHere(proxy, request, (listed) => models(proxy, outlet, undefined, listed));
+  if (route === kinds.FOREBAY_ANTHROPIC_ROUTE_MODEL_LOOKUP) return answeredHere(proxy, request, (listed) => models(proxy, outlet, model_id!, listed));
   const carriesPrompt = route === kinds.FOREBAY_ANTHROPIC_ROUTE_OTHER_PROMPT;
   return { headers: pairsOf(request.headers), model: null, passThrough: !carriesPrompt, operation: carriesPrompt ? operations.FOREBAY_OPERATION_OTHER_PROMPT : operations.FOREBAY_OPERATION_MESSAGE };
 }
@@ -84,7 +85,7 @@ async function routed(proxy: Proxy, request: Request, outlet: Outlet): Promise<v
   const through = { routing: proxy.routing, enums: proxy.enums.routing, anthropic: proxy.anthropic, upstream, placeholderAuthorization, keyHeaders: route.key_headers ?? [], writeLog: proxy.writeLog };
   const undecoded: Undecoded = { method: request.method, url: path, headers: request.headers, body };
   const estimateTokens = async (): Promise<void> => written(outlet, await proxy.anthropic.estimate_tokens({ argument: { bytes: body } }));
-  const walker = { routing: proxy.routing, anthropic: proxy.anthropic, enums: proxy.enums, settings: proxy.settings, catalog: proxy.catalog, servedBy: proxy.servedBy, writeLog: proxy.writeLog, passThrough: () => passThrough(through, undecoded, outlet), estimateTokens };
+  const walker = { routing: proxy.routing, anthropic: proxy.anthropic, enums: proxy.enums, settings: proxy.settings, catalog: proxy.catalog, servedBy: proxy.servedBy, sessionPlan: proxy.sessionPlan, writeLog: proxy.writeLog, passThrough: () => passThrough(through, undecoded, outlet), estimateTokens };
   await walk(walker, walked, outlet);
 }
 
@@ -111,6 +112,17 @@ async function served(proxy: Proxy, request: Request, outlet: Outlet): Promise<v
     const answered = error instanceof BodyTooLarge ? tooLarge(proxy, outlet) : failed(proxy, outlet, error);
     await answered.catch(() => outlet.destroy());
   }
+}
+
+/** Whether C sends upstream what the proxy would answer itself, as it does in a session with no provider and no map. */
+export async function isBare(proxy: Proxy): Promise<boolean> {
+  let goesUpstream = false;
+  const nothing = async (): Promise<void> => undefined;
+  const { routing, anthropic, enums, settings, catalog, writeLog, servedBy, sessionPlan } = proxy;
+  const passThrough = async (): Promise<void> => void (goesUpstream = true);
+  const asked = { headers: [], model: null, passThrough: false, operation: enums.routing.forebay_operation.FOREBAY_OPERATION_ANSWERED_HERE, answerHere: nothing };
+  await walk({ routing, anthropic, enums, settings, catalog, writeLog, servedBy, sessionPlan, passThrough, estimateTokens: nothing }, asked, new Outlet(new AbortController().signal));
+  return goesUpstream;
 }
 
 /** One request being answered: the Response it settles with, and when nothing of it runs any more. */

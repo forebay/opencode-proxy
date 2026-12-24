@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { startHost, type RunningHost } from "@weivel/typescript/program";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
@@ -24,6 +24,8 @@ interface TokenProbe {
   readonly handled: readonly bigint[];
   readonly cancelled: readonly bigint[];
   readonly handledMaxTokens: readonly (bigint | number | null)[];
+  turn(mode: string): void;
+  offer(models: readonly string[]): void;
 }
 
 interface Running {
@@ -78,6 +80,44 @@ function providerInstall(id: string, mode: string, settings: Record<string, unkn
     config: { defaults: {} },
   };
   return { manifest, bundle: providerBundle, settings: { mode, name: id, model: MODEL, ...settings } };
+}
+
+/** Every request that carries a prompt or asks for models. */
+async function askedForEverything(opencode: FakeOpencode): Promise<void> {
+  for (const path of ["/messages", "/messages/count_tokens", "/messages/batches"]) await (await posted(opencode, path, MESSAGES)).text();
+  await (await posted(opencode, "/messages", STREAMED_MESSAGES)).text();
+  await (await posted(opencode, "/messages", "no json")).text();
+  for (const path of ["/models", `/models/${MODEL}`]) await (await opencode.send(path, { method: "GET" })).text();
+}
+
+/** Has alpha be enabled and not installed as OpenCode starts, as after a cleared cache. */
+function withoutAlphasBundle(home: Home): void {
+  rmSync(home.installs.find(({ id }) => id === "alpha")!.bundle, { recursive: true });
+}
+
+function settingsOf(home: Home): string {
+  return join(home.base, "portable", "settings.json");
+}
+
+/** Switches a plugin on or off as its user does while OpenCode runs. */
+function switched(home: Home, id: string, enabled: boolean): void {
+  const settings = JSON.parse(readFileSync(settingsOf(home), "utf8"));
+  settings.plugins[id].enabled = enabled;
+  writeFileSync(settingsOf(home), JSON.stringify(settings));
+}
+
+function disable(home: Home, id: string): void {
+  switched(home, id, false);
+}
+
+/** Stops the host and starts another inside the same process, as a loader's entry does. */
+async function replaced(run: Running): Promise<Running> {
+  await run.host.stop();
+  const quiet = (): void => undefined;
+  const host = await startHost({ hostLibraryPath: run.home.runtime, arguments: [LANGUAGE, HOST_ID, "in-process"], log: { debug: quiet, info: quiet, warn: quiet, error: quiet } });
+  const next = { home: run.home, host };
+  running.splice(running.indexOf(run), 1, next);
+  return next;
 }
 
 async function started(installs: readonly Install[], prepared: (home: Home) => void = () => undefined): Promise<Running> {
@@ -165,7 +205,7 @@ async function expectRefused(answer: Response, why: string): Promise<void> {
   const body = await answer.text();
   expect(answer.status, body).toBe(503);
   expect(JSON.parse(body)).toMatchObject({ type: "error", error: { type: "api_error", message: expect.stringContaining(why) } });
-  expect(answer.headers.get("x-should-retry"), body).toBe(body.includes("has not answered yet") ? null : "false");
+  expect(answer.headers.get("x-should-retry"), body).toBe(/has not answered yet|not there yet/.test(body) ? null : "false");
 }
 
 /** Asks for each model in turn, expecting every one refused for `why`. */
@@ -187,7 +227,7 @@ async function readToTheFirstText(answer: Response): Promise<void> {
 }
 
 describe("opencode-proxy's setup under the host program, over runtime in a temporary home", () => {
-  it("adds the provider with the catalog's models and their limits, handing OpenCode only the placeholder as a key", async () => {
+  it("adds the provider with the catalog's models, handing OpenCode only the placeholder as a key", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
 
     const { opencode } = await setUp(run);
@@ -201,7 +241,37 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
       settings: { baseURL: "https://opencode-proxy.invalid/v1", apiKey: placeholderAuthorization() },
     });
     expect(models).toHaveLength(1);
-    expect(models[0]).toMatchObject({ id: MODEL, modelID: MODEL, providerID: "forebay", name: MODEL, enabled: true, status: "active", limit: { context: 200000, output: 64000 } });
+    expect(models[0]).toMatchObject({ id: MODEL, modelID: MODEL, providerID: "forebay", name: MODEL, enabled: true, status: "active" });
+  }, RUN_BOUND);
+
+  it.each([
+    ["200,000 tokens", {}, 200_000],
+    ["what the user set for it", { routing: { defaultContext: 128_000 } }, 128_000],
+  ])("gives OpenCode %s for a window no provider stated, naming the model once in the log, and a stated one as it is", async (_how, settings, window) => {
+    const run = await started([proxyInstall(settings), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { model: "small", context: "32768", output: "4096" })]);
+
+    const { opencode } = await setUp(run);
+
+    expect(opencode.registered().models.map(({ id, limit }) => ({ id, limit }))).toEqual([
+      { id: MODEL, limit: { context: window, output: 64_000 } },
+      { id: "small", limit: { context: 32_768, output: 4_096 } },
+    ]);
+    await setUp(run);
+    await run.host.stop();
+    expect(loggedIn(run.home).split("how large its context is").length - 1).toBe(1);
+    expect(loggedIn(run.home)).toContain(`${MODEL}: its provider does not say how large its context is, so OpenCode is told ${window} tokens`);
+  }, RUN_BOUND);
+
+  it("lists a model whose provider stated no size without one", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { model: "small", context: "32768", output: "4096" })]);
+    const { opencode } = await setUp(run);
+
+    const listed = await (await opencode.send("/models", { method: "GET" })).json();
+
+    expect(listed.data).toEqual([
+      { type: "model", id: MODEL, display_name: MODEL, created_at: expect.any(String) },
+      expect.objectContaining({ id: "small", max_input_tokens: 32_768, max_tokens: 4_096 }),
+    ]);
   }, RUN_BOUND);
 
   it("declares no model able to take what only Anthropic's own API takes", async () => {
@@ -227,9 +297,9 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
   }, RUN_BOUND);
 
   it("lists a model a provider gained after the setup, in each project folder still loaded", async () => {
-    const now = Date.now;
+    const now = performance.now.bind(performance);
     let later = 0;
-    vi.spyOn(Date, "now").mockImplementation(() => now() + later);
+    vi.spyOn(performance, "now").mockImplementation(() => now() + later);
     const run = await started([proxyInstall(), providerInstall("alpha", "plain", { firstAskModel: "claude-first" })]);
     const [first, second] = [await setUp(run), await setUp(run)];
     const listed = ({ opencode }: Folder): string[] => opencode.registered().models.map((model) => model.id);
@@ -351,6 +421,20 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     expect(await answer.text()).toContain('"text":"first"');
     await finished;
     expect(released()).toBe(1);
+  }, RUN_BOUND);
+
+  it("tells whether a request runs until its reply was read to its end, so its loader stops the host under none", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "hang")]);
+    const { opencode } = await setUp(run);
+    const settled = (): Promise<void> | undefined => run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.settled();
+
+    expect(settled()).toBeUndefined();
+    const answering = messages(opencode, STREAMED_MESSAGES);
+    expect(settled()).toBeInstanceOf(Promise);
+    const running = settled();
+    expect(await (await answering).text()).toContain('"text":"first"');
+    await running;
+    expect(settled()).toBeUndefined();
   }, RUN_BOUND);
 
   it("ends a request begun before a reload once OpenCode interrupts its session after it", async () => {
@@ -502,7 +586,7 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     expect(limits.map((limit) => (limit === null ? null : Number(limit)))).toEqual([321, 16]);
   }, RUN_BOUND);
 
-  it("names the loader's login command when no provider offers the model asked for", async () => {
+  it("names the command that opens the interface when no provider offers the model asked for", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
     const { opencode } = await setUp(run);
 
@@ -510,7 +594,8 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     const body = await answer.text();
 
     expect(answer.status, body).toBe(503);
-    expect(JSON.parse(body).error.message).toContain("log a provider in with spisor-host action opencode-loader alpha login");
+    expect(JSON.parse(body).error.message).toContain("sign in to a provider or map the model in the interface, which opencode-loader opens");
+    expect(body).not.toContain("routing.modelMap");
   }, RUN_BOUND);
 
   it("refuses a body over C's limit with 413 and one that is no JSON object with 400", async () => {
@@ -586,6 +671,260 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
   }, RUN_BOUND);
 });
 
+describe("a provider the user switches off while OpenCode runs", () => {
+  const REFUSAL = "the provider alpha is switched off, so nothing serves claude-sonnet-4-5: switch it on again or choose another model in the interface, which opencode-loader opens";
+  const text = async (opencode: FakeOpencode, body = MESSAGES): Promise<string> => (await messages(opencode, body)).text();
+
+  it("gets no prompt from that moment on in any folder, nor does the upstream, and serves at once when it is switched on again", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    const { opencode } = await setUp(run);
+    const other = await setUp(run);
+    expect(await text(opencode)).toContain("served by alpha");
+
+    disable(run.home, "alpha");
+    await askedForEverything(opencode);
+    for (const each of [opencode, other.opencode]) await expectRefused(await messages(each, MESSAGES), REFUSAL);
+    expect(await run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+    expect(tokensOf(run, "alpha")!.handled).toHaveLength(1);
+    expect(upstream.received).toEqual([]);
+
+    switched(run.home, "alpha", true);
+    expect(await text(opencode)).toContain("served by alpha");
+  }, RUN_BOUND);
+
+  it("is passed over for the next target of an order", async () => {
+    const run = await started([proxyInstall(chainOfBoth()), providerInstall("alpha", "plain"), providerInstall("beta", "plain")]);
+    const { opencode } = await setUp(run);
+    expect(await text(opencode)).toContain("served by alpha");
+    disable(run.home, "alpha");
+    expect(await text(opencode)).toContain("served by beta");
+    switched(run.home, "alpha", true);
+    expect(await text(opencode)).toContain("served by alpha");
+  }, RUN_BOUND);
+
+  it("is known by its plugin, whatever name it answers to be", async () => {
+    const chain = [{ provider: "alias", model: MODEL }, { provider: "beta", model: MODEL }];
+    const run = await started([proxyInstall({ routing: { modelMap: { default: chain } } }), providerInstall("alpha", "plain", { answersAs: "alias" }), providerInstall("beta", "plain")]);
+    const { opencode } = await setUp(run);
+    expect(await text(opencode)).toContain("served by alpha");
+    disable(run.home, "alpha");
+    expect(await text(opencode)).toContain("served by beta");
+    switched(run.home, "alpha", true);
+    expect(await text(opencode)).toContain("served by alpha");
+  }, RUN_BOUND);
+
+  it("is named in the refusal as the model map names it", async () => {
+    const run = await started([proxyInstall(mapped({ default: `alias/${MODEL}` })), providerInstall("alpha", "plain", { answersAs: "alias" })]);
+    const { opencode } = await setUp(run);
+    expect(await text(opencode)).toContain("served by alpha");
+    disable(run.home, "alpha");
+    await expectRefused(await messages(opencode, MESSAGES), REFUSAL.replace("alpha", "alias"));
+    expect(tokensOf(run, "alpha")!.handled).toHaveLength(1);
+  }, RUN_BOUND);
+
+  it("ends an answer that is running as it is", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "hang")]);
+    const { opencode } = await setUp(run);
+    const running = await messages(opencode, STREAMED_MESSAGES);
+    disable(run.home, "alpha");
+
+    await expectRefused(await messages(opencode, STREAMED_MESSAGES), REFUSAL);
+
+    const whole = await running.text();
+    expect(whole).toContain("first");
+    expect(whole).not.toContain("error");
+  }, RUN_BOUND);
+
+  it("is not asked by a request that waited while it was switched off", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", { modelsDelay: "1500" })]);
+    const { opencode } = await setUp(run);
+    membership(run, "alpha").leave();
+    membership(run, "alpha").join();
+
+    const waiting = text(opencode);
+    await waited(500);
+    disable(run.home, "alpha");
+
+    expect(await waiting).toContain("switched off");
+    expect(tokensOf(run, "alpha")!.handled).toEqual([]);
+  }, RUN_BOUND);
+
+  it("leaves the list and comes back to it soon, without a prompt", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { model: "small" })]);
+    const { opencode } = await setUp(run);
+    const listed = (): string[] => opencode.registered().models.map(({ id }) => id);
+    disable(run.home, "alpha");
+    await vi.waitFor(() => expect(listed()).toEqual(["small"]), { timeout: 10_000, interval: 100 });
+
+    switched(run.home, "alpha", true);
+
+    await vi.waitFor(() => expect(listed()).toEqual([MODEL, "small"]), { timeout: 10_000, interval: 100 });
+  }, RUN_BOUND);
+
+  it("stays as it was while the settings cannot be read, which the log says once", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    const { opencode } = await setUp(run);
+    const whole = readFileSync(settingsOf(run.home), "utf8");
+    writeFileSync(settingsOf(run.home), whole.slice(0, 20));
+    for (const answer of [await text(opencode), await text(opencode)]) expect(answer).toContain("served by alpha");
+    writeFileSync(settingsOf(run.home), whole);
+    disable(run.home, "alpha");
+    await expectRefused(await messages(opencode, MESSAGES), REFUSAL);
+    writeFileSync(settingsOf(run.home), "");
+    for (let asked = 0; asked < 2; asked += 1) await expectRefused(await messages(opencode, MESSAGES), REFUSAL);
+    await run.host.stop();
+    expect(loggedIn(run.home).match(/so every provider stays switched on or off as it was/g)).toHaveLength(2);
+  }, RUN_BOUND);
+});
+
+describe("the model map the user changes while OpenCode runs", () => {
+  const SMALL = "beta-small";
+  const BETA = { provider: "beta", model: SMALL };
+  const ALPHA = { provider: "alpha", model: MODEL };
+  const text = async (opencode: FakeOpencode, body = MESSAGES): Promise<string> => (await messages(opencode, body)).text();
+
+  async function both(chain: object[], alpha = "plain"): Promise<{ run: Running; opencode: FakeOpencode }> {
+    const run = await started([proxyInstall({ routing: { modelMap: { sonnet: chain } } }), providerInstall("alpha", alpha, { context: "1000000", output: "64000" }), providerInstall("beta", "plain", { model: SMALL, context: "32000", output: "8000" })]);
+    return { run, opencode: (await setUp(run)).opencode };
+  }
+
+  /** Writes the map by hand, as an editor would, past the check a set makes. */
+  function store(home: Home, modelMap: unknown): void {
+    const file = home.installs.find(({ id }) => id === "opencode-proxy")!.settings_file;
+    const stored = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...stored, routing: { ...stored.routing, modelMap } }));
+  }
+
+  function limitOf(opencode: FakeOpencode): unknown {
+    return opencode.registered().models.find(({ id }) => id === MODEL)?.limit;
+  }
+
+  it("counts from the next prompt in every folder, and takes the next target from one that runs", async () => {
+    const { run, opencode } = await both([ALPHA, BETA], "hang-handle");
+    const other = await setUp(run);
+    const running = text(opencode);
+    await vi.waitFor(() => expect(tokensOf(run, "alpha")!.handled).toHaveLength(1));
+    store(run.home, { sonnet: [BETA] });
+    for (const each of [opencode, other.opencode]) expect(await text(each)).toContain("served by beta");
+    store(run.home, { sonnet: [ALPHA] });
+    tokensOf(run, "alpha")!.turn("503");
+
+    expect(JSON.parse(await running).error.message).toContain("no chain entry could serve the request");
+    expect(tokensOf(run, "beta")!.handled).toHaveLength(2);
+  }, RUN_BOUND);
+
+  it("shows in the list without a restart, as the smallest size of what it names", async () => {
+    const { run, opencode } = await both([ALPHA]);
+    expect(limitOf(opencode)).toEqual({ context: 1_000_000, output: 64_000 });
+    store(run.home, { sonnet: [ALPHA, BETA] });
+    await vi.waitFor(() => expect(limitOf(opencode)).toEqual({ context: 32_000, output: 8_000 }), { timeout: 10_000, interval: 100 });
+    disable(run.home, "beta");
+    await vi.waitFor(() => expect(opencode.registered().models.map(({ id }) => id)).toEqual([MODEL]), { timeout: 10_000, interval: 100 });
+    expect(limitOf(opencode)).toEqual({ context: 32_000, output: 8_000 });
+    store(run.home, { sonnet: [ALPHA] });
+    await vi.waitFor(() => expect(limitOf(opencode)).toEqual({ context: 1_000_000, output: 64_000 }), { timeout: 10_000, interval: 100 });
+  }, RUN_BOUND);
+
+  it("stays as it was while its file cannot be read or holds no map, which the log says once", async () => {
+    const { run, opencode } = await both([BETA]);
+    const file = run.home.installs.find(({ id }) => id === "opencode-proxy")!.settings_file;
+    const whole = readFileSync(file, "utf8");
+    for (const content of [whole.slice(0, 30), ""]) {
+      writeFileSync(file, content);
+      for (let asked = 0; asked < 2; asked += 1) expect(await text(opencode)).toContain("served by beta");
+    }
+    writeFileSync(file, whole);
+    store(run.home, { sonnet: "beta" });
+    expect(await text(opencode)).toContain("served by beta");
+    store(run.home, { sonnet: [ALPHA] });
+    expect(await text(opencode)).toContain("served by alpha");
+    await run.host.stop();
+    expect(loggedIn(run.home).match(/the changed model map could not be derived/g)).toHaveLength(1);
+    expect(loggedIn(run.home)).toContain("so the models stay chosen as they were");
+  }, RUN_BOUND);
+});
+
+describe("a provider that cannot serve its model", () => {
+  const ask = async (run: Running): Promise<Response> => messages((await setUp(run)).opencode, MESSAGES);
+
+  it.each(["401", "402", "403", "410", "502", "503", "504", "529"])("leaves the prompt to the next target at a %s", async (status) => {
+    const run = await started([proxyInstall(chainOfBoth()), providerInstall("alpha", status), providerInstall("beta", "plain")]);
+    expect(await (await ask(run)).text()).toContain("served by beta");
+  }, RUN_BOUND);
+
+  it.each(["401", "403"])("ends with a refusal OpenCode does not repeat at a %s with no target left", async (status) => {
+    const run = await started([proxyInstall(mapped({ sonnet: `alpha/${MODEL}` })), providerInstall("alpha", status)]);
+    await expectRefused(await ask(run), status === "401" ? "so its key is refused" : "alpha refused the request");
+  }, RUN_BOUND);
+
+  it("is asked for its models anew once it says one went, and the prompt goes to what is offered then", async () => {
+    const run = await started([proxyInstall(mapped({ sonnet: `alpha/${MODEL}` })), providerInstall("alpha", "plain")]);
+    const { opencode } = await setUp(run);
+    tokensOf(run, "alpha")!.offer(["claude-sonnet-5"]);
+    expect(JSON.parse(await (await messages(opencode, MESSAGES)).text())).toMatchObject({ model: "claude-sonnet-5" });
+    expect(opencode.registered().models.map(({ id }) => id)).toEqual(["claude-sonnet-5"]);
+  }, RUN_BOUND);
+
+  it("is asked once for a prompt, whatever comes after it", async () => {
+    const run = await started([proxyInstall(chainOfBoth()), providerInstall("alpha", "504"), providerInstall("beta", "410")]);
+    expect((await ask(run)).status).toBe(410);
+    expect(["alpha", "beta"].map((id) => tokensOf(run, id)!.handled.length)).toEqual([1, 1]);
+  }, RUN_BOUND);
+});
+
+describe("a model the user gave to their own login, which only another application can use", () => {
+  const OWN = { ownLogin: true };
+  const ALPHA = { provider: "alpha", model: MODEL };
+  const mapOf = (...chain: object[]): Record<string, unknown> => ({ routing: { modelMap: { sonnet: chain } } });
+  const REASON = `${MODEL} goes to your own login, but this`;
+
+  it.each([
+    ["with a provider that offers it", () => [providerInstall("alpha", "plain")]],
+    ["with no provider at all", () => []],
+  ])("is refused with that reason when nothing else is chosen, %s", async (_, providers) => {
+    const run = await started([proxyInstall(mapOf(OWN)), ...providers()]);
+    const { opencode } = await setUp(run);
+
+    await expectRefused(await messages(opencode, MESSAGES), REASON);
+    await askedForEverything(opencode);
+
+    expect(upstream.received).toEqual([]);
+    expect(tokensOf(run, "alpha")?.handled ?? []).toEqual([]);
+    expect(await run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+  }, RUN_BOUND);
+
+  it("goes to the next target", async () => {
+    const run = await started([proxyInstall(mapOf(OWN, ALPHA)), providerInstall("alpha", "plain")]);
+    const { opencode } = await setUp(run);
+
+    expect(await (await messages(opencode, MESSAGES)).text()).toContain("served by alpha");
+    await askedForEverything(opencode);
+
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+
+  it("leaves a provider's own model to that provider when only the default goes there", async () => {
+    const run = await started([proxyInstall({ routing: { modelMap: { default: [OWN] } } }), providerInstall("alpha", "plain", { model: "small" })]);
+    const { opencode } = await setUp(run);
+
+    expect(await (await messages(opencode, asking("small"))).text()).toContain("served by alpha");
+    await expectRefused(await messages(opencode, MESSAGES), REASON);
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+
+  it("ends with the limit of the target before it", async () => {
+    const run = await started([proxyInstall(mapOf(ALPHA, OWN)), providerInstall("alpha", "rate-limited")]);
+    const { opencode } = await setUp(run);
+
+    const answer = await messages(opencode, MESSAGES);
+    const body = await answer.text();
+
+    expect(answer.status, body).toBe(429);
+    expect(JSON.parse(body).error.message).toContain("You've hit your usage limit");
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+});
+
 describe("what the proxy sends upstream", () => {
   it.each([
     ["nothing", {}],
@@ -612,9 +951,9 @@ describe("what the proxy sends upstream", () => {
     membership(run, "alpha").join();
     membership(run, "alpha").leave();
 
-    expect(before.headers.get("x-upstream")).toBe("fake");
+    await expectRefused(before, "is not there yet");
     await expectEveryModelRefused(opencode, "is not running, so nothing serves");
-    expect(upstream.received).toHaveLength(1);
+    expect(upstream.received).toHaveLength(0);
   }, RUN_BOUND);
 
   it("is no model of a provider that came and went before any project folder was set up", async () => {
@@ -736,6 +1075,58 @@ describe("what the proxy sends upstream", () => {
 
     expect([deleted.status, queried.status]).toEqual([400, 400]);
     expect(upstream.received).toHaveLength(0);
+  }, RUN_BOUND);
+
+  it("is told to the loader's entry as a session that sends prompts there, which only one with no provider and nothing mapped is", async () => {
+    const isBare = (run: Running): Promise<boolean> => run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare();
+    const left = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    membership(left, "alpha").leave();
+
+    expect(await isBare(await started([proxyInstall()]))).toBe(true);
+    expect(await isBare(left)).toBe(false);
+    expect(await isBare(await started([proxyInstall(mapped({ sonnet: "alpha/m" }))]))).toBe(false);
+    expect(await isBare(await started([proxyInstall(), providerInstall("alpha", "models-refused")]))).toBe(false);
+    expect(upstream.received).toHaveLength(0);
+  }, RUN_BOUND);
+
+  it("is nothing while a provider of the session is not there yet, which each 503 names and OpenCode repeats", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", { joinsLater: "yes" })]);
+    const { opencode } = await setUp(run);
+    await askedForEverything(opencode);
+    await expectRefused(await messages(opencode, MESSAGES), "the provider alpha is not there yet, as the typescript layer serves");
+    expect(await run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+
+  it("is nothing after a provider of the session could not start, whose 503 says why and is not repeated", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "fails-to-start")]);
+    const { opencode } = await setUp(run);
+    await askedForEverything(opencode);
+    const refused = await (await messages(opencode, MESSAGES)).text();
+    await expectRefused(await messages(opencode, MESSAGES), "is not running, as");
+    expect(refused).toMatch(/the provider alpha is not running, as .*alpha has no key/);
+    expect(await run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+
+  it("is nothing after a provider was disabled and the host replaced in the same process", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    disable(run.home, "alpha");
+    const next = await replaced(run);
+    const { opencode } = await setUp(next);
+    await askedForEverything(opencode);
+    await expectRefused(await messages(opencode, MESSAGES), "the provider alpha is not running, as it was disabled while this session was open");
+    expect(await next.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+    expect(upstream.received).toEqual([]);
+  }, RUN_BOUND);
+
+  it("is nothing while it cannot be told what a plugin of the session provides", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")], withoutAlphasBundle);
+    const { opencode } = await setUp(run);
+    await askedForEverything(opencode);
+    await expectRefused(await messages(opencode, MESSAGES), "it cannot be told which providers this session has");
+    expect(await run.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
+    expect(upstream.received).toEqual([]);
   }, RUN_BOUND);
 
   it("is every path as it came in a session with no provider and nothing mapped", async () => {
