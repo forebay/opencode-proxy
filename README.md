@@ -144,9 +144,10 @@ OpenCode's process holds the host, was to run no provider. The decision is `rout
 answers and, before anything goes upstream or is refused, over what runtime's `session` tells of every enabled
 `forebay.provider`.
 
-| the provider that would serve the model | nothing mapped | the model, or any other, mapped |
+| the provider that would serve the model | nothing mapped | something mapped |
 | --- | --- | --- |
-| runs | served by it | served by the slot's, or by the default |
+| runs | served by it | the same, or by the chain of the slot that is named like the model's whole id |
+| runs, but no longer offers the picked or mapped model | 503 naming the model, which nobody else answers for | the same, or the next target |
 | has not answered which models it serves, or its answer was refused | waits for the round, then 503 "has not answered yet", and 10 s after it was first asked "has not answered" | the same, naming it |
 | ran in this session and left | 503 "is not running", naming it | the same |
 | was to run and is starting, late, paused or not reached yet | 503 "is not there yet", naming it and the reason | the same |
@@ -155,6 +156,9 @@ answers and, before anything goes upstream or is refused, over what runtime's `s
 | was enabled after the session began | the upstream | 503 naming it and what to do |
 | was never to run in this session | the upstream | 503 "is not running", naming it |
 | cannot be told, as the session's records cannot be read | 503 saying so | the same |
+
+The `default` of the map answers next to nothing here: only a request that names no model, or a name in `routing.tierOrder` or
+`routing.tierFallback`, which are both empty unless the user fills them. A model picked in OpenCode never goes to it.
 
 A host keeps the providers it began with. **One switched off meanwhile gets no prompt from that moment**, from any
 project folder, and none goes upstream for it. Before each request, and again right before a provider is called, the
@@ -190,8 +194,17 @@ sends the next prompt (observed with 2.5.1 and 2.6.6, `test/opencode.test.ts`). 
 counting with its size, so that switching one off shortens nothing.
 
 **A provider that cannot serve leaves the prompt to the next target** at a 401, 402, 403, 410, 502, 503, 504 or 529, as one that
-is limited does. After a 410, which says that a model went, the providers are asked anew for theirs, and the prompt goes to
-what the map gives over the new list.
+is limited does. After a 410, which says that a model went, the providers are asked anew for theirs.
+
+**A model picked in OpenCode answers itself.** If it cannot, only the models the user put behind it in the model map are asked, in
+their order; with none left, or once it is not offered any more, the prompt is a 503 that names it and says to pick another with
+`/models`. A slot of the map that holds a part of its name changes nothing; one that is named like the whole id sends that id to
+its chain. A plugin is asked only for a model it lists, also while another plugin of the same provider name has not answered yet.
+
+**Before that, a provider's other accounts are asked**, each once and in the user's order, at a 401, 402, 403 or 429 that names the
+account it happened on. The log says which one served. A limit that ends within five seconds is waited out once and the same
+account asked again, up to half a second later by chance; OpenCode's interrupt ends the wait. A provider that cannot list its
+accounts counts as having no other.
 
 In a session with no provider and no map a loader's entry refuses a prompt itself, since nobody who took a model of this
 provider meant the upstream: the service's `isBare` tells it, and every other refusal is this proxy's, whose reason names the provider.
