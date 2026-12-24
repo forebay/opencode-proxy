@@ -140,9 +140,10 @@ OpenCode's process holds the host, was to run no provider. The decision is `rout
 answers and, before anything goes upstream or is refused, over what runtime's `session` tells of every enabled
 `forebay.provider`.
 
-| the provider that would serve the model | nothing mapped | the model, or any other, mapped |
+| the provider that would serve the model | nothing mapped | something mapped |
 | --- | --- | --- |
-| runs | served by it | served by the slot's, or by the default |
+| runs | served by it | the same, or by the chain of the slot that is named like the model's whole id |
+| runs, but no longer offers the picked or mapped model | 503 naming the model, which nobody else answers for | the same, or the next target |
 | has not answered which models it serves, or its answer was refused | waits for the round, then 503 "has not answered yet", and 10 s after it was first asked "has not answered" | the same, naming it |
 | ran in this session and left | 503 "is not running", naming it | the same |
 | was to run and is starting, late, paused or not reached yet | 503 "is not there yet", naming it and the reason | the same |
@@ -151,6 +152,9 @@ answers and, before anything goes upstream or is refused, over what runtime's `s
 | was enabled after the session began | the upstream | 503 naming it and what to do |
 | was never to run in this session | the upstream | 503 "is not running", naming it |
 | cannot be told, as the session's records cannot be read | 503 saying so | the same |
+
+The `default` of the map answers next to nothing here: only a request that names no model, or a name in `routing.tierOrder` or
+`routing.tierFallback`, which are both empty unless the user fills them. A model picked in OpenCode never goes to it.
 
 A host keeps the providers it began with. **One switched off meanwhile gets no prompt from that moment**, from any
 project folder, and none goes upstream for it. Before each request, and again right before a provider is called, the
