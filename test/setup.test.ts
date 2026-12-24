@@ -22,6 +22,7 @@ const EVERY_MODEL = [MODEL, "claude-sonnet-4-5-20250929", "sonnet", "claude-haik
 /** What the test provider records of the tokens its calls carried. */
 interface TokenProbe {
   readonly handled: readonly bigint[];
+  readonly handledAccounts: readonly (string | null)[];
   readonly cancelled: readonly bigint[];
   readonly handledMaxTokens: readonly (bigint | number | null)[];
   turn(mode: string): void;
@@ -869,6 +870,57 @@ describe("a provider that cannot serve its model", () => {
     const run = await started([proxyInstall(chainOfBoth()), providerInstall("alpha", "504"), providerInstall("beta", "410")]);
     expect((await ask(run)).status).toBe(410);
     expect(["alpha", "beta"].map((id) => tokensOf(run, id)!.handled.length)).toEqual([1, 1]);
+  }, RUN_BOUND);
+});
+
+describe("a provider with several accounts", () => {
+  const asked = async (accounts: string, settings: Record<string, unknown> = {}, body = MESSAGES): Promise<{ run: Running; answer: Response }> => {
+    const run = await started([proxyInstall(mapped({ sonnet: `alpha/${MODEL}` })), providerInstall("alpha", "plain", { accounts, ...settings })]);
+    return { run, answer: await messages((await setUp(run)).opencode, body) };
+  };
+
+  it.each(["rate-limited", "401", "402", "403"])("has the next one answer the same request when one answers %s", async (mode) => {
+    const { run, answer } = await asked(`one=${mode},two=${mode},three=stream`, {}, STREAMED_MESSAGES);
+    const text = await answer.text();
+    expect(answer.status, text).toBe(200);
+    expect(text.match(/streamed by [^"]*/g)).toEqual(["streamed by alpha on three"]);
+    expect(tokensOf(run, "alpha")!.handledAccounts).toEqual([null, "two", "three"]);
+  }, RUN_BOUND);
+
+  it("is waited for once when its limit ends within seconds, and asked on the same account", async () => {
+    const { run, answer } = await asked("one=briefly-limited,two=plain");
+    expect(await answer.text()).toContain("served by alpha on one");
+    expect(tokensOf(run, "alpha")!.handledAccounts).toEqual([null, "one"]);
+  }, RUN_BOUND);
+
+  it.each([
+    ["is limited", "rate-limited", 429, "rate_limit_error"],
+    ["has its key refused", "401", 503, "so its key is refused"],
+    ["is refused the request", "403", 503, "alpha refused the request"],
+  ])("ends with an answer when the last of them %s", async (_how, mode, status, why) => {
+    const { answer } = await asked(`one=${mode},two=${mode}`);
+    expect([answer.status, await answer.text()]).toEqual([status, expect.stringContaining(why)]);
+  }, RUN_BOUND);
+
+  it("ends with the answer of the one that failed when it cannot tell its accounts", async () => {
+    const run = await started([proxyInstall(mapped({ sonnet: `alpha/${MODEL}` })), providerInstall("alpha", "accounts-unreadable", { accounts: "one=rate-limited,two=plain" })]);
+    const answer = await messages((await setUp(run)).opencode, MESSAGES);
+    expect(answer.status, await answer.text()).toBe(429);
+    await run.host.stop();
+    expect(loggedIn(run.home)).toContain("alpha could not list its accounts: alpha cannot read its accounts");
+  }, RUN_BOUND);
+
+  it("is not asked again once OpenCode interrupted the wait for it", async () => {
+    const run = await started([proxyInstall(mapped({ sonnet: `alpha/${MODEL}` })), providerInstall("alpha", "plain", { accounts: "one=briefly-limited" })]);
+    const { opencode } = await setUp(run);
+    const answer = messages(opencode, MESSAGES);
+    answer.catch(() => undefined);
+    await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(1);
+    await waited(200);
+    opencode.tell("session.execution.interrupted", Date.now());
+    await expect(answer).rejects.toMatchObject({ name: "AbortError" });
+    await waited(2_000);
+    expect(tokensOf(run, "alpha")!.handled).toHaveLength(1);
   }, RUN_BOUND);
 });
 
