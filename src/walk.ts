@@ -244,7 +244,7 @@ async function performed(exchange: Exchange, answer: StepAnswer): Promise<Report
       await exchange.relay.endWithError(answer.error_type, answer.message);
       return undefined;
     default:
-      return undefined;
+      throw new Error(`routing asked for step ${answer.kind}, which this proxy does not know: update the plugins, then send the prompt again`);
   }
 }
 
