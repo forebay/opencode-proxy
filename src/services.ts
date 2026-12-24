@@ -22,6 +22,9 @@ export interface CatalogModel {
   readonly context?: number;
   readonly has_output?: number;
   readonly output?: number;
+  /** Names of what a request to it may hold, when `has_takes` is 1. */
+  readonly has_takes?: number;
+  readonly takes?: readonly string[];
 }
 
 export interface CatalogProvider {
@@ -255,7 +258,7 @@ export interface Anthropic {
   estimate_tokens(input: { argument: { bytes: Uint8Array } }): Promise<Body>;
 }
 
-export interface ProviderHandleAnswer {
+export interface ConnectorHandleAnswer {
   readonly kind: number;
   readonly response?: unknown;
   readonly failure?: { readonly status: number; readonly headers?: readonly Pair[]; readonly body?: string | null; readonly has_retry_after?: number; readonly retry_after_milliseconds?: number };
@@ -274,23 +277,23 @@ export interface ProviderAccount {
   readonly available_at: number;
 }
 
-export interface ProviderNextAnswer {
+export interface ConnectorNextAnswer {
   readonly kind: number;
   readonly event?: unknown;
   readonly failure?: string | null;
 }
 
 /**
- * The `forebay.provider` contract as a provided implementation offers it, in the binding's shapes; `release_stream`
+ * The `forebay.connector` contract as a provided implementation offers it, in the binding's shapes; `release_stream`
  * is a release, which an implementation may leave out, and which the consumer calls whenever it is offered. `cancel`
  * ends the call whose `handle` argument carried the same `token`, until the stream it answered is released, and makes a
  * `next` waiting on that stream answer a failure soon.
  */
-export interface Provider {
-  models(input: Record<string, never>): Promise<{ provider: CatalogProvider }>;
-  handle(input: { argument: { request: unknown; headers: readonly Pair[]; token: bigint; account?: string } }): Promise<ProviderHandleAnswer>;
+export interface Connector {
+  models(input: Record<string, never>): Promise<CatalogProvider>;
+  handle(input: { argument: { request: unknown; headers: readonly Pair[]; token: bigint; account?: string } }): Promise<ConnectorHandleAnswer>;
   accounts(input: { argument: { model: string } }): Promise<{ accounts: readonly ProviderAccount[] }>;
-  next(input: { stream: unknown }): Promise<ProviderNextAnswer>;
+  next(input: { stream: unknown }): Promise<ConnectorNextAnswer>;
   release_stream?(input: { stream: unknown }): unknown;
   cancel(input: { argument: { token: bigint } }): Promise<unknown>;
 }
@@ -338,12 +341,12 @@ export const ANTHROPIC_ENUM_NAMES = {
 
 export type AnthropicEnums = RequiredEnums<typeof ANTHROPIC_ENUM_NAMES>;
 
-export const PROVIDER_ENUM_NAMES = {
-  forebay_provider_handle_kind: ["FOREBAY_PROVIDER_HANDLE_RESPONSE", "FOREBAY_PROVIDER_HANDLE_FAILURE", "FOREBAY_PROVIDER_HANDLE_STREAM", "FOREBAY_PROVIDER_HANDLE_THROWN"],
-  forebay_provider_next_kind: ["FOREBAY_PROVIDER_NEXT_EVENT", "FOREBAY_PROVIDER_NEXT_END", "FOREBAY_PROVIDER_NEXT_FAILURE"],
+export const CONNECTOR_ENUM_NAMES = {
+  forebay_connector_handle_kind: ["FOREBAY_CONNECTOR_HANDLE_RESPONSE", "FOREBAY_CONNECTOR_HANDLE_FAILURE", "FOREBAY_CONNECTOR_HANDLE_STREAM", "FOREBAY_CONNECTOR_HANDLE_THROWN"],
+  forebay_connector_next_kind: ["FOREBAY_CONNECTOR_NEXT_EVENT", "FOREBAY_CONNECTOR_NEXT_END", "FOREBAY_CONNECTOR_NEXT_FAILURE"],
 } as const;
 
-export type ProviderEnums = RequiredEnums<typeof PROVIDER_ENUM_NAMES>;
+export type ConnectorEnums = RequiredEnums<typeof CONNECTOR_ENUM_NAMES>;
 
 export const LOG_ENUM_NAMES = {
   weivel_standard_log_level: ["WEIVEL_STANDARD_LOG_INFO", "WEIVEL_STANDARD_LOG_WARN"],
@@ -355,6 +358,6 @@ export type LogEnums = RequiredEnums<typeof LOG_ENUM_NAMES>;
 export interface Enums {
   readonly routing: RoutingEnums;
   readonly anthropic: AnthropicEnums;
-  readonly provider: ProviderEnums;
+  readonly connector: ConnectorEnums;
   readonly log: LogEnums;
 }

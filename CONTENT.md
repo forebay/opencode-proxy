@@ -5,7 +5,7 @@ answers with the reason or goes on with the next provider the user chose.
 
 - **spisor** installs and runs plugins for AI tools; its program `spisor-host` is in
   [spisor/library](https://github.com/spisor/library).
-- **forebay** is the AI proxy built on it: a loader for each tool, a proxy for each tool, and the providers as plugins.
+- **forebay** is the AI proxy built on it: a loader for each tool, a proxy for each tool, and a connector for each provider.
   [opencode-loader](https://github.com/forebay/opencode-loader) brings this proxy into OpenCode, and
   [forebay-library](https://github.com/forebay/forebay-library) makes the decisions.
 
@@ -36,7 +36,7 @@ OpenCode's plugin API and asks forebay-library's C for every decision: what a re
 provider serves it, what to do when one fails and how each reply is written. The plugin holds only the I/O and the
 order of the calls. It opens no socket, stores no credential and writes no OpenCode file.
 
-It reaches C only through its host: it consumes the `routing` and `anthropic` services and the `forebay.provider`
+It reaches C only through its host: it consumes the `forebay.flow.0` and `anthropic` services and the `forebay.connector`
 capability by id through its context, and reads its settings and writes its log through `weivel.config` and
 `weivel.log`. It never loads a library itself.
 
@@ -137,8 +137,8 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
 
 A request that carries a prompt reaches it only while the user mapped no model and this session, which is as long as
 OpenCode's process holds the host, was to run no provider. The decision is `routing.step`'s, over the slots `catalog_read`
-answers and, before anything goes upstream or is refused, over what runtime's `session` tells of every enabled
-`forebay.provider`.
+answers and, before anything goes upstream or is refused, over what runtime's `spisor.session` tells of every enabled
+`forebay.connector`.
 
 | the provider that would serve the model | nothing mapped | something mapped |
 | --- | --- | --- |
@@ -158,7 +158,7 @@ The `default` of the map answers next to nothing here: only a request that names
 
 A host keeps the providers it began with. **One switched off meanwhile gets no prompt from that moment**, from any
 project folder, and none goes upstream for it. Before each request, and again right before a provider is called, the
-proxy asks runtime's `session` which are off, which reads the loader's settings files and nothing else. An answer that is
+proxy asks runtime's `spisor.session` which are off, which reads the loader's settings files and nothing else. An answer that is
 running ends as it is, and a provider switched on again serves the next request. Its models leave OpenCode's list and come
 back to it within about 2 seconds. Settings that cannot be read, as while an editor writes them, leave every
 provider as it was, and the log says so once. What is switched off is the plugin that provides a provider, whatever name
@@ -177,7 +177,7 @@ before`); a slot in the model map keeps it at one.
 ## What changes while OpenCode runs
 
 **A model the user chooses answers from the next prompt on**, in every project folder. Before each request, and again after
-each target that failed, the proxy asks runtime's `session` for `routing.modelMap` as it stands and hands it to the catalog, so
+each target that failed, the proxy asks runtime's `spisor.session` for `routing.modelMap` as it stands and hands it to the catalog, so
 a prompt that runs follows the map too: one the user took out gets nothing, one they put in may be asked, and no target is
 asked twice for one prompt. A file that is cut short or gone, or that holds no map, leaves the models as they were, and the
 log says so once. The rest of the settings are read at the start.

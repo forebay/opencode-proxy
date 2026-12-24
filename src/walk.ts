@@ -1,7 +1,7 @@
 import type { Catalog, Snapshot } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import { Relay } from "./relay.js";
-import type { Anthropic, CatalogModel, Enums, Handle, LogLine, Pair, Provider, ProviderHandleAnswer, Report, Routing, SessionPlan, StepAnswer, StepArgument } from "./services.js";
+import type { Anthropic, CatalogModel, Enums, Handle, LogLine, Pair, Connector, ConnectorHandleAnswer, Report, Routing, SessionPlan, StepAnswer, StepArgument } from "./services.js";
 import type { ProxySettings } from "./settings.js";
 import type { Outlet } from "./outlet.js";
 import { zoneAt } from "./zone.js";
@@ -86,9 +86,9 @@ function drawnToken(): bigint {
 }
 
 /** Ends the provider's call that carried `token`. */
-async function cancelled(provider: Provider, token: bigint): Promise<void> {
+async function cancelled(connector: Connector, token: bigint): Promise<void> {
   try {
-    await provider.cancel({ argument: { token } });
+    await connector.cancel({ argument: { token } });
   } catch {
     // The answer of a call the client left is discarded either way.
   }
@@ -108,16 +108,16 @@ function requestFor(exchange: Exchange, answer: StepAnswer): Record<string, unkn
 }
 
 /** The provider's answer to the request, or that it threw. */
-async function handled(exchange: Exchange, provider: Provider, answer: StepAnswer, token: bigint): Promise<ProviderHandleAnswer> {
+async function handled(exchange: Exchange, connector: Connector, answer: StepAnswer, token: bigint): Promise<ConnectorHandleAnswer> {
   const account = typeof answer.account === "string" ? { account: answer.account } : {};
   try {
-    return await provider.handle({ argument: { request: requestFor(exchange, answer), headers: exchange.request.headers, token, ...account } });
+    return await connector.handle({ argument: { request: requestFor(exchange, answer), headers: exchange.request.headers, token, ...account } });
   } catch (error) {
-    return { kind: exchange.walker.enums.provider.forebay_provider_handle_kind.FOREBAY_PROVIDER_HANDLE_THROWN, message: messageOf(error) };
+    return { kind: exchange.walker.enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_THROWN, message: messageOf(error) };
   }
 }
 
-function failureReport(failure: NonNullable<ProviderHandleAnswer["failure"]>, enums: Enums): Report {
+function failureReport(failure: NonNullable<ConnectorHandleAnswer["failure"]>, enums: Enums): Report {
   const { status, headers, body, has_retry_after, retry_after_milliseconds } = failure;
   const given = Object.entries({ headers, message: body ?? undefined, has_retry_after, retry_after_milliseconds }).filter(([, value]) => value !== undefined);
   return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_FAILURE, status, now: Date.now(), ...Object.fromEntries(given) };
@@ -142,9 +142,9 @@ async function waited({ outlet: { signal }, walker }: Exchange, { wait_milliseco
 async function listed({ walker }: Exchange, answer: StepAnswer): Promise<Report> {
   const kind = walker.enums.routing.forebay_report_kind.FOREBAY_REPORT_ACCOUNTS;
   try {
-    const provider = walker.catalog.whoOffers(answer.provider!, answer.model!);
-    if (typeof provider === "string") return { kind, accounts: [] };
-    const { accounts } = await provider.accounts({ argument: { model: answer.model! } });
+    const connector = walker.catalog.whoOffers(answer.provider!, answer.model!);
+    if (typeof connector === "string") return { kind, accounts: [] };
+    const { accounts } = await connector.accounts({ argument: { model: answer.model! } });
     return { kind, accounts };
   } catch (error) {
     walker.writeLog([{ level: walker.enums.routing.forebay_log_level.FOREBAY_LOG_WARN, message: `${answer.provider} could not list its accounts: ${messageOf(error)}` }]);
@@ -153,7 +153,7 @@ async function listed({ walker }: Exchange, answer: StepAnswer): Promise<Report>
 }
 
 /** The report of a call, naming the account the provider served it on. */
-function onAccount(report: Report | undefined, { account }: ProviderHandleAnswer): Report | undefined {
+function onAccount(report: Report | undefined, { account }: ConnectorHandleAnswer): Report | undefined {
   return report === undefined || typeof account !== "string" ? report : { ...report, account };
 }
 
@@ -163,17 +163,17 @@ function onAccount(report: Report | undefined, { account }: ProviderHandleAnswer
  * soon, so a client that went away is not waited out at the vendor's cost.
  */
 async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | undefined> {
-  const provider = exchange.walker.catalog.whoOffers(answer.provider!, answer.model!);
-  if (typeof provider === "string") return { kind: exchange.walker.enums.routing.forebay_report_kind.FOREBAY_REPORT_UNASKED, message: provider };
+  const connector = exchange.walker.catalog.whoOffers(answer.provider!, answer.model!);
+  if (typeof connector === "string") return { kind: exchange.walker.enums.routing.forebay_report_kind.FOREBAY_REPORT_UNASKED, message: connector };
   const { signal } = exchange.outlet;
   const token = drawnToken();
-  const cancel = (): void => void cancelled(provider, token);
+  const cancel = (): void => void cancelled(connector, token);
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    const pending = handled(exchange, provider, answer, token);
+    const pending = handled(exchange, connector, answer, token);
     if (signal.aborted) cancel();
     const served = await pending;
-    return onAccount(await reported(exchange, provider, served), served);
+    return onAccount(await reported(exchange, connector, served), served);
   } finally {
     signal.removeEventListener("abort", cancel);
   }
@@ -183,19 +183,19 @@ async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | 
 const GONE = 410;
 
 /** Passes on what the provider answered and answers the report of it, or undefined once the client went away. */
-async function reported(exchange: Exchange, provider: Provider, served: ProviderHandleAnswer): Promise<Report | undefined> {
+async function reported(exchange: Exchange, connector: Connector, served: ConnectorHandleAnswer): Promise<Report | undefined> {
   const { enums } = exchange.walker;
-  if (served.kind === enums.provider.forebay_provider_handle_kind.FOREBAY_PROVIDER_HANDLE_RESPONSE) {
+  if (served.kind === enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_RESPONSE) {
     const body = await exchange.walker.anthropic.encode_response({ argument: { response: served.response } });
     exchange.outlet.whole(body.status, body.headers, body.bytes);
     return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_RESPONSE };
   }
-  if (served.kind === enums.provider.forebay_provider_handle_kind.FOREBAY_PROVIDER_HANDLE_FAILURE) {
+  if (served.kind === enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_FAILURE) {
     if (served.failure!.status === GONE) await exchange.walker.catalog.modelGone();
     exchange.failureBody = served.failure!.body ?? "";
     return failureReport(served.failure!, enums);
   }
-  if (served.kind === enums.provider.forebay_provider_handle_kind.FOREBAY_PROVIDER_HANDLE_STREAM) return exchange.relay.relayed(provider, served.stream);
+  if (served.kind === enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_STREAM) return exchange.relay.relayed(connector, served.stream);
   return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_THROWN, message: served.message ?? null };
 }
 

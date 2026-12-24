@@ -2,7 +2,7 @@ import type { Catalog } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import { BodyTooLarge, bodyOf, Outlet, pairsOf } from "./outlet.js";
 import { passThrough, type Undecoded } from "./pass-through.js";
-import type { Anthropic, Body, CatalogModel, Enums, LimitsAnswer, LogLine, RouteAnswer, Routing, SessionPlan } from "./services.js";
+import type { Anthropic, Body, CatalogModel, Enums, LimitsAnswer, LogLine, Pair, RouteAnswer, Routing, SessionPlan } from "./services.js";
 import type { ProxySettings } from "./settings.js";
 import { walk, type Walked } from "./walk.js";
 
@@ -50,9 +50,14 @@ function answeredHere(proxy: Proxy, request: Request, answerHere: NonNullable<Wa
   return { headers: pairsOf(request.headers), model: null, passThrough: false, operation: proxy.enums.routing.forebay_operation.FOREBAY_OPERATION_ANSWERED_HERE, answerHere };
 }
 
+/** The headers without the ids OpenCode gives its projects and sessions, which are nobody else's business. */
+function withoutOwnIds(headers: readonly Pair[]): Pair[] {
+  return headers.filter(({ name }) => !name.toLowerCase().startsWith("x-opencode-"));
+}
+
 /** The request as the walk takes it, one whose body C cannot read answered with the reply of C's decode. */
 async function decoded(proxy: Proxy, request: Request, body: Uint8Array, outlet: Outlet, operation: number): Promise<Walked> {
-  const answer = await proxy.anthropic.decode_request({ argument: { bytes: body, headers: pairsOf(request.headers) } });
+  const answer = await proxy.anthropic.decode_request({ argument: { bytes: body, headers: withoutOwnIds(pairsOf(request.headers)) } });
   if (answer.request === undefined) {
     return answeredHere(proxy, request, () => envelope(proxy, outlet, answer.status, answer.reply_kind, answer.message!));
   }

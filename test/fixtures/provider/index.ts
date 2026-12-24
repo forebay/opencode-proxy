@@ -254,7 +254,7 @@ export default {
         if (delay > 0) await waited(delay);
         const id = first ? firstAskModel : model;
         const models = asks < emptyUntilAsk ? [] : (offered ?? [id]).map((one) => ({ id: one, name: one, ...limits }));
-        return { provider: { provider: answeredName, models, has_ranking: 0, default_model: model } };
+        return { provider: answeredName, models, has_ranking: 0, default_model: model };
       },
       async handle(input: HandleInput) {
         const { request, token } = input.argument;
@@ -308,6 +308,6 @@ export default {
       },
     };
     if ((await optionalText(config, "joinsLater")) !== undefined) withdraw(implementation);
-    context.provide(context.capability("forebay.provider"), implementation);
+    context.provide(context.capability("forebay.connector"), implementation);
   },
 };

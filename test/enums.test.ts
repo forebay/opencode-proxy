@@ -1,7 +1,7 @@
 import { requireEnums, type DescribedEnums, type EnumNames, type PluginContext } from "@weivel/typescript/context";
 import { describe, expect, it } from "vitest";
 import plugin from "../src/plugin.js";
-import { ANTHROPIC_ENUM_NAMES, LOG_ENUM_NAMES, PROVIDER_ENUM_NAMES, ROUTING_ENUM_NAMES } from "../src/services.js";
+import { ANTHROPIC_ENUM_NAMES, LOG_ENUM_NAMES, CONNECTOR_ENUM_NAMES, ROUTING_ENUM_NAMES } from "../src/services.js";
 
 /** Enums as a description would carry every name `names` lists, numbered in order, less the entry `without`. */
 function describedAs(names: EnumNames, without?: string): DescribedEnums {
@@ -10,9 +10,9 @@ function describedAs(names: EnumNames, without?: string): DescribedEnums {
 
 /** A context reaching services that are bare objects, whose enums are `routing` for routing and every name for the rest. */
 function contextWith(routing: DescribedEnums): PluginContext {
-  const services: Record<string, object> = { routing: {}, anthropic: {}, session: {}, "weivel.log": {}, "weivel.config": {} };
+  const services: Record<string, object> = { "forebay.flow.0": {}, anthropic: {}, "spisor.session": {}, "weivel.log": {}, "weivel.config": {} };
   const enums = new Map<object, DescribedEnums>([
-    [services.routing!, routing],
+    [services["forebay.flow.0"]!, routing],
     [services.anthropic!, describedAs(ANTHROPIC_ENUM_NAMES)],
     [services["weivel.log"]!, describedAs(LOG_ENUM_NAMES)],
   ]);
@@ -21,7 +21,7 @@ function contextWith(routing: DescribedEnums): PluginContext {
     capability: (id: string) => ({ id }),
     requireEnums,
     services: { get: (type: { id: string }) => services[type.id], enumsOf: (service: object) => enums.get(service) },
-    capabilities: { enumsOf: () => describedAs(PROVIDER_ENUM_NAMES), all: () => [] },
+    capabilities: { enumsOf: () => describedAs(CONNECTOR_ENUM_NAMES), all: () => [] },
   } as unknown as PluginContext;
 }
 

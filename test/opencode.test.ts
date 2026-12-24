@@ -46,13 +46,13 @@ function proxyInstall(settings: Record<string, unknown>): Install {
 
 function providerInstall(id: string, settings: Record<string, unknown>): Install {
   const manifest = {
-    api: 1,
+    contracts: { [`weivel.${LANGUAGE}`]: 1, "forebay.connector": 1, "weivel.config": 1, [`${id}:probe`]: 1 },
     importName: id,
     id,
     version: "1.0.0",
     language: LANGUAGE,
     entry: "index.js",
-    capabilities: { provides: ["forebay.provider"] },
+    capabilities: { provides: ["forebay.connector"] },
     services: { consumes: ["weivel.config"], provides: [`${id}:probe`] },
     config: { defaults: {} },
   };
