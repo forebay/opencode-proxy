@@ -186,8 +186,12 @@ sends the next prompt (observed with 2.5.1 and 2.6.6, `test/opencode.test.ts`). 
 counting with its size, so that switching one off shortens nothing.
 
 **A provider that cannot serve leaves the prompt to the next target** at a 401, 402, 403, 410, 502, 503, 504 or 529, as one that
-is limited does. After a 410, which says that a model went, the providers are asked anew for theirs, and the prompt goes to
-what the map gives over the new list.
+is limited does. After a 410, which says that a model went, the providers are asked anew for theirs.
+
+**A model picked in OpenCode answers itself.** If it cannot, only the models the user put behind it in the model map are asked, in
+their order; with none left, or once it is not offered any more, the prompt is a 503 that names it and says to pick another with
+`/models`. A slot of the map that holds a part of its name changes nothing; one that is named like the whole id sends that id to
+its chain. A plugin is asked only for a model it lists, also while another plugin of the same provider name has not answered yet.
 
 **Before that, a provider's other accounts are asked**, each once and in the user's order, at a 401, 402, 403 or 429 that names the
 account it happened on. The log says which one served. A limit that ends within five seconds is waited out once and the same

@@ -44,6 +44,7 @@ interface Probe {
   asks: number;
   /** The token of every `handle` call, in the order they came. */
   readonly handled: bigint[];
+  readonly handledModels: string[];
   /** The account each call was to be served on, null for one that left the pick to the provider. */
   readonly handledAccounts: (string | null)[];
   /** The `max_tokens` every `handle` call carried, null for none. */
@@ -228,7 +229,7 @@ export default {
     /** Its accounts, from a setting such as `one=429,two=plain`, each answering in its own mode. */
     const accounts = accountsIn(await optionalText(config, "accounts"));
     let offered: readonly string[] | undefined;
-    const probe: Probe = { join: () => offer(implementation), leave: () => withdraw(implementation), turn: (now) => (mode = now), offer: (models) => (offered = models), released: 0, releasedWhileReading: 0, asks: 0, handled: [], handledAccounts: [], cancelled: [], handledMaxTokens: [] };
+    const probe: Probe = { join: () => offer(implementation), leave: () => withdraw(implementation), turn: (now) => (mode = now), offer: (models) => (offered = models), released: 0, releasedWhileReading: 0, asks: 0, handled: [], handledAccounts: [], handledModels: [], cancelled: [], handledMaxTokens: [] };
     const record = await optionalText(config, "record");
     /** Writes a line another process reads: OpenCode's server holds this provider, and the test runs outside it. */
     const recorded = (what: string): void => (record === undefined ? undefined : appendFileSync(record, `${what}\n`));
@@ -258,6 +259,7 @@ export default {
       async handle(input: HandleInput) {
         const { request, token } = input.argument;
         probe.handled.push(token);
+        probe.handledModels.push(request.model);
         probe.handledAccounts.push(input.argument.account ?? null);
         recorded(`handled ${token}`);
         probe.handledMaxTokens.push(request.has_max_tokens === 1 ? request.max_tokens ?? null : null);
