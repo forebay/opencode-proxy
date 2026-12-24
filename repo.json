@@ -51,7 +51,7 @@
       "at": [
         "github:1427561829"
       ],
-      "commit": "192af10e355c8b67f0ecece3b09b1b6bca871c14",
+      "commit": "079d73e24647841980a2d9065d42b7bacd8dbd8e",
       "path": "siblings/typescript",
       "nested": [
         "core",
@@ -65,7 +65,7 @@
       "at": [
         "github:1434954468"
       ],
-      "commit": "d907ca6a3d6c1caf8fe9981182a04a223a692f89",
+      "commit": "1493a93e0a8efd6d003e793e2f264b7094edfe74",
       "path": "siblings/forebay-library",
       "nested": [
         "library",
@@ -82,7 +82,7 @@
       "at": [
         "github:1434914426"
       ],
-      "commit": "7f154eb53378e96945998464067df0d62efcf8ef",
+      "commit": "1750240c8ae8b6ebbc5add2c1756f791c3dbbd7f",
       "path": "siblings/library",
       "nested": [
         "core",
