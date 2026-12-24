@@ -104,9 +104,10 @@ function requestFor(exchange: Exchange, answer: StepAnswer): Record<string, unkn
 }
 
 /** The provider's answer to the request, or that it threw. */
-async function handled(exchange: Exchange, provider: Provider, request: Record<string, unknown>, token: bigint): Promise<ProviderHandleAnswer> {
+async function handled(exchange: Exchange, provider: Provider, answer: StepAnswer, token: bigint): Promise<ProviderHandleAnswer> {
+  const account = typeof answer.account === "string" ? { account: answer.account } : {};
   try {
-    return await provider.handle({ argument: { request, headers: exchange.request.headers, token } });
+    return await provider.handle({ argument: { request: requestFor(exchange, answer), headers: exchange.request.headers, token, ...account } });
   } catch (error) {
     return { kind: exchange.walker.enums.provider.forebay_provider_handle_kind.FOREBAY_PROVIDER_HANDLE_THROWN, message: messageOf(error) };
   }
@@ -116,6 +117,40 @@ function failureReport(failure: NonNullable<ProviderHandleAnswer["failure"]>, en
   const { status, headers, body, has_retry_after, retry_after_milliseconds } = failure;
   const given = Object.entries({ headers, message: body ?? undefined, has_retry_after, retry_after_milliseconds }).filter(([, value]) => value !== undefined);
   return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_FAILURE, status, now: Date.now(), ...Object.fromEntries(given) };
+}
+
+/** The most a wait is longer than step says, by chance, so that many who wait for one account do not ask it at once. */
+const SPREAD_MILLISECONDS = 500;
+
+/** Sleeps as long as step says and a little more; undefined once the client went away, which ends the sleep. */
+async function waited({ outlet: { signal }, walker }: Exchange, { wait_milliseconds: named }: StepAnswer): Promise<Report | undefined> {
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, named! + Math.random() * SPREAD_MILLISECONDS);
+    signal.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+  });
+  return signal.aborted ? undefined : { kind: walker.enums.routing.forebay_report_kind.FOREBAY_REPORT_WAITED };
+}
+
+/**
+ * Asks the provider step named for its accounts.
+ * @implNote One that cannot tell them is reported to have none, so the walk goes on as it does past the last of them.
+ */
+async function listed({ walker }: Exchange, answer: StepAnswer): Promise<Report> {
+  const kind = walker.enums.routing.forebay_report_kind.FOREBAY_REPORT_ACCOUNTS;
+  try {
+    const provider = walker.catalog.whoOffers(answer.provider!, answer.model!);
+    if (typeof provider === "string") return { kind, accounts: [] };
+    const { accounts } = await provider.accounts({ argument: { model: answer.model! } });
+    return { kind, accounts };
+  } catch (error) {
+    walker.writeLog([{ level: walker.enums.routing.forebay_log_level.FOREBAY_LOG_WARN, message: `${answer.provider} could not list its accounts: ${messageOf(error)}` }]);
+    return { kind, accounts: [] };
+  }
+}
+
+/** The report of a call, naming the account the provider served it on. */
+function onAccount(report: Report | undefined, { account }: ProviderHandleAnswer): Report | undefined {
+  return report === undefined || typeof account !== "string" ? report : { ...report, account };
 }
 
 /**
@@ -131,9 +166,10 @@ async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | 
   const cancel = (): void => void cancelled(provider, token);
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    const pending = handled(exchange, provider, requestFor(exchange, answer), token);
+    const pending = handled(exchange, provider, answer, token);
     if (signal.aborted) cancel();
-    return await reported(exchange, provider, await pending);
+    const served = await pending;
+    return onAccount(await reported(exchange, provider, served), served);
   } finally {
     signal.removeEventListener("abort", cancel);
   }
@@ -193,6 +229,10 @@ async function performed(exchange: Exchange, answer: StepAnswer): Promise<Report
       return undefined;
     case step.FOREBAY_STEP_CALL_PROVIDER:
       return called(exchange, answer);
+    case step.FOREBAY_STEP_WAIT:
+      return waited(exchange, answer);
+    case step.FOREBAY_STEP_LIST_ACCOUNTS:
+      return listed(exchange, answer);
     case step.FOREBAY_STEP_REPLY:
       await replied(exchange, answer);
       return undefined;

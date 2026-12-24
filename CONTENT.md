@@ -189,6 +189,11 @@ counting with its size, so that switching one off shortens nothing.
 is limited does. After a 410, which says that a model went, the providers are asked anew for theirs, and the prompt goes to
 what the map gives over the new list.
 
+**Before that, a provider's other accounts are asked**, each once and in the user's order, at a 401, 402, 403 or 429 that names the
+account it happened on. The log says which one served. A limit that ends within five seconds is waited out once and the same
+account asked again, up to half a second later by chance; OpenCode's interrupt ends the wait. A provider that cannot list its
+accounts counts as having no other.
+
 In a session with no provider and no map a loader's entry refuses a prompt itself, since nobody who took a model of this
 provider meant the upstream: the service's `isBare` tells it, and every other refusal is this proxy's, whose reason names the provider.
 

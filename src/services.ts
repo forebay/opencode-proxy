@@ -61,6 +61,9 @@ export interface Report {
   readonly has_retry_after?: number;
   readonly retry_after_milliseconds?: number;
   readonly now?: number;
+  /** The provider's account the call was served on, a failure too. */
+  readonly account?: string;
+  readonly accounts?: readonly ProviderAccount[];
 }
 
 /** One plugin the session was to run, as runtime's `session` tells how it stands and routing's step reads it. */
@@ -113,6 +116,10 @@ export interface StepAnswer {
   readonly walk?: Handle;
   readonly has_output?: number;
   readonly output?: bigint;
+  /** The provider's account a call is to be served on, unset for the provider's own pick. */
+  readonly account?: string | null;
+  /** How long a wait step waits. */
+  readonly wait_milliseconds?: number;
 }
 
 export interface LimitsAnswer {
@@ -253,6 +260,17 @@ export interface ProviderHandleAnswer {
   readonly failure?: { readonly status: number; readonly headers?: readonly Pair[]; readonly body?: string | null; readonly has_retry_after?: number; readonly retry_after_milliseconds?: number };
   readonly stream?: unknown;
   readonly message?: string | null;
+  /** The account that was asked, unset for a provider that has none. */
+  readonly account?: string | null;
+}
+
+/** One of a provider's accounts, which the proxy hands on from the provider to C as it came. */
+export interface ProviderAccount {
+  readonly id: string;
+  readonly kind?: string | null;
+  readonly available: number;
+  readonly knows_available_at: number;
+  readonly available_at: number;
 }
 
 export interface ProviderNextAnswer {
@@ -269,7 +287,8 @@ export interface ProviderNextAnswer {
  */
 export interface Provider {
   models(input: Record<string, never>): Promise<{ provider: CatalogProvider }>;
-  handle(input: { argument: { request: unknown; headers: readonly Pair[]; token: bigint } }): Promise<ProviderHandleAnswer>;
+  handle(input: { argument: { request: unknown; headers: readonly Pair[]; token: bigint; account?: string } }): Promise<ProviderHandleAnswer>;
+  accounts(input: { argument: { model: string } }): Promise<{ accounts: readonly ProviderAccount[] }>;
   next(input: { stream: unknown }): Promise<ProviderNextAnswer>;
   release_stream?(input: { stream: unknown }): unknown;
   cancel(input: { argument: { token: bigint } }): Promise<unknown>;
@@ -297,9 +316,9 @@ export interface Log {
  * the names are written here: the numbers are the descriptions', which the plugin's context answers.
  */
 export const ROUTING_ENUM_NAMES = {
-  forebay_step_kind: ["FOREBAY_STEP_PASS_THROUGH", "FOREBAY_STEP_REFRESH_MODELS", "FOREBAY_STEP_CALL_PROVIDER", "FOREBAY_STEP_REPLY", "FOREBAY_STEP_END_STREAM", "FOREBAY_STEP_DONE", "FOREBAY_STEP_ESTIMATE_TOKENS", "FOREBAY_STEP_ANSWER_HERE", "FOREBAY_STEP_ASK_SESSION"],
+  forebay_step_kind: ["FOREBAY_STEP_PASS_THROUGH", "FOREBAY_STEP_REFRESH_MODELS", "FOREBAY_STEP_CALL_PROVIDER", "FOREBAY_STEP_REPLY", "FOREBAY_STEP_END_STREAM", "FOREBAY_STEP_DONE", "FOREBAY_STEP_ESTIMATE_TOKENS", "FOREBAY_STEP_ANSWER_HERE", "FOREBAY_STEP_ASK_SESSION", "FOREBAY_STEP_LIST_ACCOUNTS", "FOREBAY_STEP_WAIT"],
   forebay_operation: ["FOREBAY_OPERATION_MESSAGE", "FOREBAY_OPERATION_COUNT_TOKENS", "FOREBAY_OPERATION_OTHER_PROMPT", "FOREBAY_OPERATION_ANSWERED_HERE"],
-  forebay_report_kind: ["FOREBAY_REPORT_RESPONSE", "FOREBAY_REPORT_STREAMED", "FOREBAY_REPORT_STREAM_FAILED", "FOREBAY_REPORT_THROWN", "FOREBAY_REPORT_FAILURE", "FOREBAY_REPORT_UNASKED"],
+  forebay_report_kind: ["FOREBAY_REPORT_RESPONSE", "FOREBAY_REPORT_STREAMED", "FOREBAY_REPORT_STREAM_FAILED", "FOREBAY_REPORT_THROWN", "FOREBAY_REPORT_FAILURE", "FOREBAY_REPORT_UNASKED", "FOREBAY_REPORT_ACCOUNTS", "FOREBAY_REPORT_WAITED"],
   forebay_reply_kind: ["FOREBAY_REPLY_PROVIDER_FAILURE", "FOREBAY_REPLY_RATE_LIMITED"],
   forebay_failure_reason: ["FOREBAY_UPSTREAM_UNREACHABLE", "FOREBAY_REQUEST_FAILED"],
   forebay_log_level: ["FOREBAY_LOG_WARN"],

@@ -44,6 +44,8 @@ interface Probe {
   asks: number;
   /** The token of every `handle` call, in the order they came. */
   readonly handled: bigint[];
+  /** The account each call was to be served on, null for one that left the pick to the provider. */
+  readonly handledAccounts: (string | null)[];
   /** The `max_tokens` every `handle` call carried, null for none. */
   readonly handledMaxTokens: (bigint | number | null)[];
   /** The token of every `cancel` call that named a call still running. */
@@ -54,6 +56,7 @@ interface HandleInput {
   readonly argument: {
     readonly request: { model: string; messages?: unknown; has_tools?: number; stream?: number; has_max_tokens?: number; max_tokens?: bigint | number };
     readonly token: bigint;
+    readonly account?: string | null;
   };
 }
 
@@ -71,6 +74,16 @@ const LATE_HANDLE = 5_000;
 const SUMMARY_TEMPLATE_END = "</template>";
 const SUMMARY_HEADING = "## Objective";
 const TOOL_CALL = "toolu_test";
+
+/** One of the provider's accounts, answering in a mode of its own. */
+interface Account {
+  readonly id: string;
+  readonly mode: string;
+}
+
+function accountsIn(setting: string | undefined): Account[] {
+  return (setting ?? "").split(",").filter(Boolean).map((one) => ({ id: one.split("=")[0]!, mode: one.split("=")[1]! }));
+}
 
 async function optionalText(config: Config, key: string): Promise<string | undefined> {
   const answer = await config.get({ key });
@@ -151,6 +164,7 @@ function handled(mode: string, name: string, request: { model: string; stream?: 
     ];
     return { kind: FAILURE, failure: { status: 429, headers, body: `{"limited":"${name}"}` } };
   }
+  if (mode === "briefly-limited") return { kind: FAILURE, failure: { status: 429, headers: [{ name: "retry-after", value: "1" }], body: `{"limited":"${name}"}` } };
   if (/^\d{3}$/.test(mode)) return { kind: FAILURE, failure: { status: Number(mode), headers: [], body: `{"failed":"${name}"}` } };
   if (mode === "stream") return stream(streamed(request.model, `streamed by ${name}`), undefined);
   if (mode === "stream-fails-first") return stream([], `${name} broke before its first event`);
@@ -211,8 +225,10 @@ export default {
     const output = await optionalText(config, "output");
     const window = await optionalText(config, "context");
     const limits = { ...(window === undefined ? {} : { has_context: 1, context: Number(window) }), ...(output === undefined ? {} : { has_output: 1, output: Number(output) }) };
+    /** Its accounts, from a setting such as `one=429,two=plain`, each answering in its own mode. */
+    const accounts = accountsIn(await optionalText(config, "accounts"));
     let offered: readonly string[] | undefined;
-    const probe: Probe = { join: () => offer(implementation), leave: () => withdraw(implementation), turn: (now) => (mode = now), offer: (models) => (offered = models), released: 0, releasedWhileReading: 0, asks: 0, handled: [], cancelled: [], handledMaxTokens: [] };
+    const probe: Probe = { join: () => offer(implementation), leave: () => withdraw(implementation), turn: (now) => (mode = now), offer: (models) => (offered = models), released: 0, releasedWhileReading: 0, asks: 0, handled: [], handledAccounts: [], cancelled: [], handledMaxTokens: [] };
     const record = await optionalText(config, "record");
     /** Writes a line another process reads: OpenCode's server holds this provider, and the test runs outside it. */
     const recorded = (what: string): void => (record === undefined ? undefined : appendFileSync(record, `${what}\n`));
@@ -242,12 +258,18 @@ export default {
       async handle(input: HandleInput) {
         const { request, token } = input.argument;
         probe.handled.push(token);
+        probe.handledAccounts.push(input.argument.account ?? null);
         recorded(`handled ${token}`);
         probe.handledMaxTokens.push(request.has_max_tokens === 1 ? request.max_tokens ?? null : null);
         if (requests !== undefined) appendFileSync(requests, `${jsonOf(request)}\n`);
         if (reads !== undefined && request.has_tools === 1 && !jsonOf(request.messages).includes(TOOL_CALL)) return stream(toolCall(request.model, reads), undefined);
         if (offered !== undefined && !offered.includes(request.model)) return handled("410", name, request);
         if (jsonOf(request.messages).includes(SUMMARY_TEMPLATE_END)) return used(stream(streamed(request.model, `${SUMMARY_HEADING}\nserved by ${name}`), undefined), tokensUsed);
+        if (accounts.length > 0) {
+          const asked = accounts.find(({ id }) => id === (input.argument.account ?? accounts[0]!.id))!;
+          const isFree = asked.mode === "briefly-limited" && probe.handled.length > 1;
+          return { ...handled(isFree ? "as-asked" : asked.mode, `${name} on ${asked.id}`, request), account: asked.id };
+        }
         if (mode === "hang-handle") return cancelledCall(running, token);
         if (mode === "late-handle") {
           await waited(LATE_HANDLE);
@@ -261,6 +283,10 @@ export default {
           (answer.stream as Stream).cancelled = cancelled.promise;
         }
         return answer;
+      },
+      async accounts() {
+        if (mode === "accounts-unreadable") throw new Error(`${name} cannot read its accounts`);
+        return { accounts: accounts.map(({ id }) => ({ id, kind: null, available: 1, knows_available_at: 0, available_at: 0 })) };
       },
       async cancel(input: { argument: { token: bigint } }) {
         const { token } = input.argument;
