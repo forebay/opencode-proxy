@@ -107,6 +107,18 @@ describe("the catalog's reading of what the user chose", () => {
     expect(offered).toEqual([[]]);
     catalog.release();
   });
+
+  it("has a stop wait for the one that still runs, which else holds its files open after the end", async () => {
+    let answer: (ids: ReadonlySet<string>) => void = () => undefined;
+    const catalog = await Catalog.opened({ providers: () => [], pluginOf: () => undefined, routing: heldRouting([], { count: 0 }), enums: ENUMS, profile: {} as RoutingProfile, settings: {}, modelMap: async () => ({}), switchedOff: () => new Promise((resolve) => (answer = resolve)), writeLog: () => undefined, now: () => 0 });
+    void catalog.follow();
+
+    const stopped = catalog.release();
+
+    expect(await settledOrHung(stopped)).toBe("hung");
+    answer(new Set());
+    expect(await settledOrHung(stopped)).toBe("settled");
+  });
 });
 
 describe("the catalog's I/O around its release", () => {

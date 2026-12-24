@@ -86,6 +86,7 @@ export class Catalog {
   #settings: unknown;
   #begunReading = 0;
   #takenReading = 0;
+  readonly #readings = new Set<Promise<void>>();
   #looking: NodeJS.Timeout | undefined;
   #entries: readonly CatalogModel[] = [];
   #byName = new Map<string, Provider>();
@@ -124,6 +125,12 @@ export class Catalog {
    * @implNote Requests share the catalog, so of two readings at once the one begun later counts, whichever ends first.
    */
   async follow(): Promise<void> {
+    const reading = this.#readChoice();
+    this.#readings.add(reading);
+    await reading.finally(() => this.#readings.delete(reading));
+  }
+
+  async #readChoice(): Promise<void> {
     const reading = (this.#begunReading += 1);
     const [withheld, settings] = await Promise.all([this.#options.switchedOff(), this.#options.modelMap()]);
     if (reading < this.#takenReading) return;
@@ -182,8 +189,13 @@ export class Catalog {
     return () => void this.#listeners.delete(listener);
   }
 
-  release(): void {
-    if (this.#released) return;
+  /** Ends what the catalog does, and settles once no reading of the settings runs any more. */
+  async release(): Promise<void> {
+    if (!this.#released) this.#end();
+    await Promise.allSettled(this.#readings);
+  }
+
+  #end(): void {
     this.#released = true;
     this.#listeners.clear();
     clearTimeout(this.#looking);

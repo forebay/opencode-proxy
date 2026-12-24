@@ -121,7 +121,7 @@ function proxyPlugin(): { activate(context: PluginContext): Promise<void>; deact
       if (stopping === undefined) return;
       stopping.unregister();
       stopping.unwatch();
-      stopping.catalog.release();
+      await stopping.catalog.release();
     },
   };
 }
