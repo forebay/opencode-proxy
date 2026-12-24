@@ -119,6 +119,18 @@ describe("the catalog's reading of what the user chose", () => {
     answer(new Set());
     expect(await settledOrHung(stopped)).toBe("settled");
   });
+
+  it("begins none once the stop has begun, which would not wait for it", async () => {
+    let begun = 0;
+    const catalog = await Catalog.opened({ providers: () => [], pluginOf: () => undefined, routing: heldRouting([], { count: 0 }), enums: ENUMS, profile: {} as RoutingProfile, settings: {}, modelMap: async () => ({}), switchedOff: async () => ((begun += 1), new Set<string>()), writeLog: () => undefined, now: () => 0 });
+    const before = begun;
+    const stopped = catalog.release();
+
+    await expect(catalog.follow()).rejects.toThrow("the proxy is stopping");
+
+    await stopped;
+    expect(begun).toBe(before);
+  });
 });
 
 describe("the catalog's I/O around its release", () => {

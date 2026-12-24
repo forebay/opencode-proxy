@@ -267,7 +267,7 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
   /** On a server that lives on, as a private one would read the changed map as it starts. */
   it.skipIf(process.platform === "win32")("follows a changed map without a restart, shortening the conversation by itself before a smaller target gets it", async () => {
     const small = { provider: "beta", model: "beta-small" };
-    const within = await scratch({ context: "1000000", tokensUsed: "100000" }, { upstream: NOWHERE, routing: { modelMap: { sonnet: [{ provider: "alpha", model: MODEL }] } } }, [providerInstall("beta", { model: small.model, context: "32000", output: "4000", tokensUsed: "2000" })]);
+    const within = await scratch({ context: "1000000", tokensUsed: "100000" }, { upstream: NOWHERE, routing: { modelMap: { [MODEL]: [{ provider: "alpha", model: MODEL }] } } }, [providerInstall("beta", { model: small.model, context: "32000", output: "4000", tokensUsed: "2000" })]);
     const asked = join(within.opencode, "asked.log");
     writeFileSync(join(configDirectoryOf(within.home.base), "plugins", "a-counter.js"), requestCounterSource(asked));
     const server = await startedServer(opencodeBinary(version), within.project, within.env);
@@ -276,7 +276,7 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
       expectServed(await run("--title", "followed", "-m", MODEL_REFERENCE, "say hi"));
       const { settings_file } = within.home.installs.find(({ id }) => id === "opencode-proxy")!;
       const stored = JSON.parse(readFileSync(settings_file, "utf8"));
-      writeFileSync(settings_file, JSON.stringify({ ...stored, routing: { modelMap: { sonnet: [small] } } }));
+      writeFileSync(settings_file, JSON.stringify({ ...stored, routing: { modelMap: { [MODEL]: [small] } } }));
       await new Promise((resolve) => setTimeout(resolve, 5_000));
 
       const second = await run("--continue", "-m", MODEL_REFERENCE, "say more");
@@ -300,7 +300,7 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
   }, RUN_BOUND);
 
   it("ends at once with the reason when only the user can end what is wrong, never asking again", async () => {
-    const within = await scratch({}, { routing: { modelMap: { sonnet: [{ provider: "gone", model: "m" }] } } });
+    const within = await scratch({}, { routing: { modelMap: { [MODEL]: [{ provider: "gone", model: "m" }] } } });
     const asked = join(within.opencode, "asked.log");
     writeFileSync(join(configDirectoryOf(within.home.base), "plugins", "a-counter.js"), requestCounterSource(asked));
 

@@ -22,6 +22,8 @@ const EVERY_MODEL = [MODEL, "claude-sonnet-4-5-20250929", "sonnet", "claude-haik
 /** What the test provider records of the tokens its calls carried. */
 interface TokenProbe {
   readonly handled: readonly bigint[];
+  readonly handledModels: readonly string[];
+  readonly handledAccounts: readonly (string | null)[];
   readonly cancelled: readonly bigint[];
   readonly handledMaxTokens: readonly (bigint | number | null)[];
   turn(mode: string): void;
@@ -594,7 +596,7 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     const body = await answer.text();
 
     expect(answer.status, body).toBe(503);
-    expect(JSON.parse(body).error.message).toContain("sign in to a provider or map the model in the interface, which opencode-loader opens");
+    expect(JSON.parse(body).error.message).toContain("pick another model with /models, or sign in to a provider that offers it in the interface, which opencode-loader opens");
     expect(body).not.toContain("routing.modelMap");
   }, RUN_BOUND);
 
@@ -672,7 +674,7 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
 });
 
 describe("a provider the user switches off while OpenCode runs", () => {
-  const REFUSAL = "the provider alpha is switched off, so nothing serves claude-sonnet-4-5: switch it on again or choose another model in the interface, which opencode-loader opens";
+  const REFUSAL = "the provider alpha is switched off, so nothing serves claude-sonnet-4-5: switch it on again in the interface, which opencode-loader opens, or pick another model with /models";
   const text = async (opencode: FakeOpencode, body = MESSAGES): Promise<string> => (await messages(opencode, body)).text();
 
   it("gets no prompt from that moment on in any folder, nor does the upstream, and serves at once when it is switched on again", async () => {
@@ -784,7 +786,7 @@ describe("the model map the user changes while OpenCode runs", () => {
   const text = async (opencode: FakeOpencode, body = MESSAGES): Promise<string> => (await messages(opencode, body)).text();
 
   async function both(chain: object[], alpha = "plain"): Promise<{ run: Running; opencode: FakeOpencode }> {
-    const run = await started([proxyInstall({ routing: { modelMap: { sonnet: chain } } }), providerInstall("alpha", alpha, { context: "1000000", output: "64000" }), providerInstall("beta", "plain", { model: SMALL, context: "32000", output: "8000" })]);
+    const run = await started([proxyInstall({ routing: { modelMap: { [MODEL]: chain } } }), providerInstall("alpha", alpha, { context: "1000000", output: "64000" }), providerInstall("beta", "plain", { model: SMALL, context: "32000", output: "8000" })]);
     return { run, opencode: (await setUp(run)).opencode };
   }
 
@@ -804,9 +806,9 @@ describe("the model map the user changes while OpenCode runs", () => {
     const other = await setUp(run);
     const running = text(opencode);
     await vi.waitFor(() => expect(tokensOf(run, "alpha")!.handled).toHaveLength(1));
-    store(run.home, { sonnet: [BETA] });
+    store(run.home, { [MODEL]: [BETA] });
     for (const each of [opencode, other.opencode]) expect(await text(each)).toContain("served by beta");
-    store(run.home, { sonnet: [ALPHA] });
+    store(run.home, { [MODEL]: [ALPHA] });
     tokensOf(run, "alpha")!.turn("503");
 
     expect(JSON.parse(await running).error.message).toContain("no chain entry could serve the request");
@@ -816,12 +818,12 @@ describe("the model map the user changes while OpenCode runs", () => {
   it("shows in the list without a restart, as the smallest size of what it names", async () => {
     const { run, opencode } = await both([ALPHA]);
     expect(limitOf(opencode)).toEqual({ context: 1_000_000, output: 64_000 });
-    store(run.home, { sonnet: [ALPHA, BETA] });
+    store(run.home, { [MODEL]: [ALPHA, BETA] });
     await vi.waitFor(() => expect(limitOf(opencode)).toEqual({ context: 32_000, output: 8_000 }), { timeout: 10_000, interval: 100 });
     disable(run.home, "beta");
     await vi.waitFor(() => expect(opencode.registered().models.map(({ id }) => id)).toEqual([MODEL]), { timeout: 10_000, interval: 100 });
     expect(limitOf(opencode)).toEqual({ context: 32_000, output: 8_000 });
-    store(run.home, { sonnet: [ALPHA] });
+    store(run.home, { [MODEL]: [ALPHA] });
     await vi.waitFor(() => expect(limitOf(opencode)).toEqual({ context: 1_000_000, output: 64_000 }), { timeout: 10_000, interval: 100 });
   }, RUN_BOUND);
 
@@ -834,9 +836,9 @@ describe("the model map the user changes while OpenCode runs", () => {
       for (let asked = 0; asked < 2; asked += 1) expect(await text(opencode)).toContain("served by beta");
     }
     writeFileSync(file, whole);
-    store(run.home, { sonnet: "beta" });
+    store(run.home, { [MODEL]: "beta" });
     expect(await text(opencode)).toContain("served by beta");
-    store(run.home, { sonnet: [ALPHA] });
+    store(run.home, { [MODEL]: [ALPHA] });
     expect(await text(opencode)).toContain("served by alpha");
     await run.host.stop();
     expect(loggedIn(run.home).match(/the changed model map could not be derived/g)).toHaveLength(1);
@@ -845,6 +847,9 @@ describe("the model map the user changes while OpenCode runs", () => {
 });
 
 describe("a provider that cannot serve its model", () => {
+  /** A model of the same provider whose id holds the slot's name, as another vendor's behind one plugin does. */
+  const OTHER_VENDORS = "home/my-sonnet";
+  const GONE = `${MODEL} is chosen, but alpha does not offer it: pick another model with /models, then send the prompt again`;
   const ask = async (run: Running): Promise<Response> => messages((await setUp(run)).opencode, MESSAGES);
 
   it.each(["401", "402", "403", "410", "502", "503", "504", "529"])("leaves the prompt to the next target at a %s", async (status) => {
@@ -857,12 +862,36 @@ describe("a provider that cannot serve its model", () => {
     await expectRefused(await ask(run), status === "401" ? "so its key is refused" : "alpha refused the request");
   }, RUN_BOUND);
 
-  it("is asked for its models anew once it says one went, and the prompt goes to what is offered then", async () => {
+  it("gets no prompt for a chosen model that went, whatever else it offers, and is asked for its models anew", async () => {
     const run = await started([proxyInstall(mapped({ sonnet: `alpha/${MODEL}` })), providerInstall("alpha", "plain")]);
     const { opencode } = await setUp(run);
-    tokensOf(run, "alpha")!.offer(["claude-sonnet-5"]);
-    expect(JSON.parse(await (await messages(opencode, MESSAGES)).text())).toMatchObject({ model: "claude-sonnet-5" });
-    expect(opencode.registered().models.map(({ id }) => id)).toEqual(["claude-sonnet-5"]);
+    tokensOf(run, "alpha")!.offer([OTHER_VENDORS]);
+    await expectRefused(await messages(opencode, MESSAGES), GONE);
+    await expectRefused(await messages(opencode, MESSAGES), GONE);
+    expect(opencode.registered().models.map(({ id }) => id)).toEqual([OTHER_VENDORS]);
+    expect(tokensOf(run, "alpha")!.handledModels.filter((model) => model !== MODEL)).toEqual([]);
+  }, RUN_BOUND);
+
+  it("gets no prompt for a model of another plugin of its name that has not answered, which is asked once it did", async () => {
+    const chosen = { routing: { modelMap: { [MODEL]: [{ provider: "alpha", model: "zeta-large" }] } } };
+    const run = await started([proxyInstall(chosen), providerInstall("alpha", "plain"), providerInstall("zeta", "plain", { answersAs: "alpha", model: "zeta-large", modelsDelay: "6000" })]);
+    const { opencode } = await setUp(run);
+    const refused = await messages(opencode, MESSAGES);
+    expect([refused.status, await refused.text()]).toEqual([503, expect.stringContaining("a provider has not answered yet which models it serves")]);
+    await waited(6_500);
+    expect(await (await messages(opencode, MESSAGES)).text()).toContain("served by zeta");
+    expect(["alpha", "zeta"].map((id) => tokensOf(run, id)!.handledModels)).toEqual([[], ["zeta-large"]]);
+  }, RUN_BOUND);
+
+  it("answers for the model picked in OpenCode, not the one chosen for a part of its name", async () => {
+    const chosen = { routing: { modelMap: { sonnet: [{ provider: "beta", model: "small" }], default: [{ provider: "beta", model: "small" }] } } };
+    const run = await started([proxyInstall(chosen), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { model: "small" })]);
+    const { opencode } = await setUp(run);
+    expect(await (await messages(opencode, MESSAGES)).text()).toContain("served by alpha");
+    tokensOf(run, "alpha")!.offer([OTHER_VENDORS]);
+    await expectRefused(await messages(opencode, MESSAGES), GONE);
+    await expectRefused(await messages(opencode, MESSAGES), `no running provider offers ${MODEL}: pick another model with /models`);
+    expect(tokensOf(run, "beta")!.handled).toEqual([]);
   }, RUN_BOUND);
 
   it("is asked once for a prompt, whatever comes after it", async () => {
@@ -872,10 +901,61 @@ describe("a provider that cannot serve its model", () => {
   }, RUN_BOUND);
 });
 
+describe("a provider with several accounts", () => {
+  const asked = async (accounts: string, settings: Record<string, unknown> = {}, body = MESSAGES): Promise<{ run: Running; answer: Response }> => {
+    const run = await started([proxyInstall(mapped({ sonnet: `alpha/${MODEL}` })), providerInstall("alpha", "plain", { accounts, ...settings })]);
+    return { run, answer: await messages((await setUp(run)).opencode, body) };
+  };
+
+  it.each(["rate-limited", "401", "402", "403"])("has the next one answer the same request when one answers %s", async (mode) => {
+    const { run, answer } = await asked(`one=${mode},two=${mode},three=stream`, {}, STREAMED_MESSAGES);
+    const text = await answer.text();
+    expect(answer.status, text).toBe(200);
+    expect(text.match(/streamed by [^"]*/g)).toEqual(["streamed by alpha on three"]);
+    expect(tokensOf(run, "alpha")!.handledAccounts).toEqual([null, "two", "three"]);
+  }, RUN_BOUND);
+
+  it("is waited for once when its limit ends within seconds, and asked on the same account", async () => {
+    const { run, answer } = await asked("one=briefly-limited,two=plain");
+    expect(await answer.text()).toContain("served by alpha on one");
+    expect(tokensOf(run, "alpha")!.handledAccounts).toEqual([null, "one"]);
+  }, RUN_BOUND);
+
+  it.each([
+    ["is limited", "rate-limited", 429, "rate_limit_error"],
+    ["has its key refused", "401", 503, "so its key is refused"],
+    ["is refused the request", "403", 503, "alpha refused the request"],
+  ])("ends with an answer when the last of them %s", async (_how, mode, status, why) => {
+    const { answer } = await asked(`one=${mode},two=${mode}`);
+    expect([answer.status, await answer.text()]).toEqual([status, expect.stringContaining(why)]);
+  }, RUN_BOUND);
+
+  it("ends with the answer of the one that failed when it cannot tell its accounts", async () => {
+    const run = await started([proxyInstall(mapped({ sonnet: `alpha/${MODEL}` })), providerInstall("alpha", "accounts-unreadable", { accounts: "one=rate-limited,two=plain" })]);
+    const answer = await messages((await setUp(run)).opencode, MESSAGES);
+    expect(answer.status, await answer.text()).toBe(429);
+    await run.host.stop();
+    expect(loggedIn(run.home)).toContain("alpha could not list its accounts: alpha cannot read its accounts");
+  }, RUN_BOUND);
+
+  it("is not asked again once OpenCode interrupted the wait for it", async () => {
+    const run = await started([proxyInstall(mapped({ sonnet: `alpha/${MODEL}` })), providerInstall("alpha", "plain", { accounts: "one=briefly-limited" })]);
+    const { opencode } = await setUp(run);
+    const answer = messages(opencode, MESSAGES);
+    answer.catch(() => undefined);
+    await expect.poll(() => tokensOf(run, "alpha")?.handled.length, { timeout: 5_000 }).toBe(1);
+    await waited(200);
+    opencode.tell("session.execution.interrupted", Date.now());
+    await expect(answer).rejects.toMatchObject({ name: "AbortError" });
+    await waited(2_000);
+    expect(tokensOf(run, "alpha")!.handled).toHaveLength(1);
+  }, RUN_BOUND);
+});
+
 describe("a model the user gave to their own login, which only another application can use", () => {
   const OWN = { ownLogin: true };
   const ALPHA = { provider: "alpha", model: MODEL };
-  const mapOf = (...chain: object[]): Record<string, unknown> => ({ routing: { modelMap: { sonnet: chain } } });
+  const mapOf = (...chain: object[]): Record<string, unknown> => ({ routing: { modelMap: { [MODEL]: chain } } });
   const REASON = `${MODEL} goes to your own login, but this`;
 
   it.each([
@@ -908,7 +988,7 @@ describe("a model the user gave to their own login, which only another applicati
     const { opencode } = await setUp(run);
 
     expect(await (await messages(opencode, asking("small"))).text()).toContain("served by alpha");
-    await expectRefused(await messages(opencode, MESSAGES), REASON);
+    await expectRefused(await messages(opencode, MESSAGES), `no running provider offers ${MODEL}: pick another model with /models`);
     expect(upstream.received).toEqual([]);
   }, RUN_BOUND);
 

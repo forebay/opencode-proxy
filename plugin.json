@@ -2,7 +2,7 @@
   "api": 1,
   "importName": "opencode-proxy",
   "id": "opencode-proxy",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "language": "typescript",
   "entry": "dist/plugin.js",
   "bundle": {
