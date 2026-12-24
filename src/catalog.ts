@@ -90,6 +90,7 @@ export class Catalog {
   #looking: NodeJS.Timeout | undefined;
   #entries: readonly CatalogModel[] = [];
   #byName = new Map<string, Connector>();
+  readonly #askedHeaders = new WeakMap<Connector, ReadonlySet<string>>();
   #named = 0;
   #released = false;
 
@@ -182,6 +183,11 @@ export class Catalog {
     if (second !== undefined) return `the plugins ${this.#options.pluginOf(first!)} and ${this.#options.pluginOf(second)} both offer ${model} as ${name}`;
     if (first === undefined) return named.length > 0 ? `the provider ${name} does not offer ${model}` : `the provider ${name} is not running any more`;
     return this.#isWithheld(first) ? `the provider ${name} was switched off` : first;
+  }
+
+  /** The names, in lower case, of the client's headers a request to the connector depends on. */
+  headersAskedBy(connector: Connector): ReadonlySet<string> {
+    return this.#askedHeaders.get(connector) ?? new Set();
   }
 
   /** Calls `listener` whenever `entries` changed, until the answered function is called. */
@@ -371,7 +377,9 @@ export class Catalog {
   async #asked(round: number, implementation: string): Promise<void> {
     let facts: EventFacts;
     try {
-      const { provider, models, has_ranking, ranking, default_model } = await this.#byName.get(implementation)!.models({});
+      const connector = this.#byName.get(implementation)!;
+      const { provider, models, has_ranking, ranking, default_model, asked_headers } = await connector.models({});
+      this.#askedHeaders.set(connector, new Set(asked_headers));
       facts = { kind: this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_ANSWERED, round, implementation, models: { provider, models, has_ranking, ranking, default_model } };
     } catch (error) {
       facts = { kind: this.#options.enums.forebay_catalog_event_kind.FOREBAY_CATALOG_ANSWERED, round, implementation, failed: 1, message: detailOrMessageOf(error) };

@@ -33,6 +33,7 @@ export interface CatalogProvider {
   readonly has_ranking?: number;
   readonly ranking?: readonly string[];
   readonly default_model?: string | null;
+  readonly asked_headers?: readonly string[];
 }
 
 export interface RoutingProfile {
@@ -293,7 +294,7 @@ export interface Connector {
   models(input: Record<string, never>): Promise<CatalogProvider>;
   handle(input: { argument: { request: unknown; headers: readonly Pair[]; token: bigint; account?: string } }): Promise<ConnectorHandleAnswer>;
   accounts(input: { argument: { model: string } }): Promise<{ accounts: readonly ProviderAccount[] }>;
-  next(input: { stream: unknown }): Promise<ConnectorNextAnswer>;
+  next(input: { stream: unknown; argument: { token: bigint } }): Promise<ConnectorNextAnswer>;
   release_stream?(input: { stream: unknown }): unknown;
   cancel(input: { argument: { token: bigint } }): Promise<unknown>;
 }

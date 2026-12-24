@@ -1,4 +1,4 @@
-import { messageOf } from "./error-message.js";
+import { messageOf, UNKNOWN_ANSWER } from "./error-message.js";
 import type { Anthropic, Body, Enums, Handle, Connector, ConnectorEnums, ConnectorNextAnswer, Report } from "./services.js";
 import type { Outlet } from "./outlet.js";
 
@@ -25,12 +25,12 @@ export class Relay {
    * @implNote A stream is read by one thread at a time, so once the client went away the stream is released only
    * after the `next` still running on it has settled, and no `next` follows.
    */
-  async relayed(connector: Connector, stream: unknown): Promise<Report | undefined> {
+  async relayed(connector: Connector, stream: unknown, token: bigint): Promise<Report | undefined> {
     let pending: Promise<ConnectorNextAnswer> | undefined;
     try {
       this.#encoder ??= await this.#anthropic.stream_encoder_open({});
       while (!this.#signal.aborted) {
-        pending = nextOf(connector, stream, this.#enums.connector);
+        pending = nextOf(connector, stream, token, this.#enums.connector);
         const next = await this.#unlessGone(pending);
         if (next === undefined) return undefined;
         pending = undefined;
@@ -42,7 +42,7 @@ export class Relay {
           return { kind: this.#enums.routing.forebay_report_kind.FOREBAY_REPORT_STREAMED };
         } else {
           if (!this.#wrote) this.release();
-          return { kind: this.#enums.routing.forebay_report_kind.FOREBAY_REPORT_STREAM_FAILED, after_bytes: this.#wrote ? 1 : 0, message: next.failure ?? null };
+          return { kind: this.#enums.routing.forebay_report_kind.FOREBAY_REPORT_STREAM_FAILED, after_bytes: this.#wrote ? 1 : 0, message: next.failure ?? UNKNOWN_ANSWER };
         }
       }
       return undefined;
@@ -90,8 +90,8 @@ export class Relay {
   }
 }
 
-function nextOf(connector: Connector, stream: unknown, enums: ConnectorEnums): Promise<ConnectorNextAnswer> {
-  return connector.next({ stream }).catch((error: unknown) => ({ kind: enums.forebay_connector_next_kind.FOREBAY_CONNECTOR_NEXT_FAILURE, failure: messageOf(error) }));
+function nextOf(connector: Connector, stream: unknown, token: bigint, enums: ConnectorEnums): Promise<ConnectorNextAnswer> {
+  return connector.next({ stream, argument: { token } }).catch((error: unknown) => ({ kind: enums.forebay_connector_next_kind.FOREBAY_CONNECTOR_NEXT_FAILURE, failure: messageOf(error) }));
 }
 
 /** Frees the stream through the contract's `release_stream` when the provider offers it, or a handle's own release. */

@@ -5,7 +5,7 @@ answers with the reason or goes on with the next provider the user chose.
 
 - **spisor** installs and runs plugins for AI tools; its program `spisor-host` is in
   [spisor/library](https://github.com/spisor/library).
-- **forebay** is the AI proxy built on it: a loader for each tool, a proxy for each tool, and a connector for each provider.
+- **forebay** is the AI proxy built on it: a loader for each tool, a proxy for each tool, and connectors, which reach the providers.
   [opencode-loader](https://github.com/forebay/opencode-loader) brings this proxy into OpenCode, and
   [forebay-library](https://github.com/forebay/forebay-library) makes the decisions.
 

@@ -1,5 +1,6 @@
 import type { Catalog, Snapshot } from "./catalog.js";
-import { messageOf } from "./error-message.js";
+import { messageOf, UNKNOWN_ANSWER } from "./error-message.js";
+import { withoutOwnIds } from "./own-ids.js";
 import { Relay } from "./relay.js";
 import type { Anthropic, CatalogModel, Enums, Handle, LogLine, Pair, Connector, ConnectorHandleAnswer, Report, Routing, SessionPlan, StepAnswer, StepArgument } from "./services.js";
 import type { ProxySettings } from "./settings.js";
@@ -110,8 +111,9 @@ function requestFor(exchange: Exchange, answer: StepAnswer): Record<string, unkn
 /** The provider's answer to the request, or that it threw. */
 async function handled(exchange: Exchange, connector: Connector, answer: StepAnswer, token: bigint): Promise<ConnectorHandleAnswer> {
   const account = typeof answer.account === "string" ? { account: answer.account } : {};
+  const headers = withoutOwnIds(exchange.request.headers, exchange.walker.catalog.headersAskedBy(connector));
   try {
-    return await connector.handle({ argument: { request: requestFor(exchange, answer), headers: exchange.request.headers, token, ...account } });
+    return await connector.handle({ argument: { request: requestFor(exchange, answer), headers, token, ...account } });
   } catch (error) {
     return { kind: exchange.walker.enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_THROWN, message: messageOf(error) };
   }
@@ -173,7 +175,7 @@ async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | 
     const pending = handled(exchange, connector, answer, token);
     if (signal.aborted) cancel();
     const served = await pending;
-    return onAccount(await reported(exchange, connector, served), served);
+    return onAccount(await reported(exchange, connector, served, token), served);
   } finally {
     signal.removeEventListener("abort", cancel);
   }
@@ -183,7 +185,7 @@ async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | 
 const GONE = 410;
 
 /** Passes on what the provider answered and answers the report of it, or undefined once the client went away. */
-async function reported(exchange: Exchange, connector: Connector, served: ConnectorHandleAnswer): Promise<Report | undefined> {
+async function reported(exchange: Exchange, connector: Connector, served: ConnectorHandleAnswer, token: bigint): Promise<Report | undefined> {
   const { enums } = exchange.walker;
   if (served.kind === enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_RESPONSE) {
     const body = await exchange.walker.anthropic.encode_response({ argument: { response: served.response } });
@@ -195,8 +197,8 @@ async function reported(exchange: Exchange, connector: Connector, served: Connec
     exchange.failureBody = served.failure!.body ?? "";
     return failureReport(served.failure!, enums);
   }
-  if (served.kind === enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_STREAM) return exchange.relay.relayed(connector, served.stream);
-  return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_THROWN, message: served.message ?? null };
+  if (served.kind === enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_STREAM) return exchange.relay.relayed(connector, served.stream, token);
+  return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_THROWN, message: served.message ?? UNKNOWN_ANSWER };
 }
 
 async function rateLimited(exchange: Exchange, answer: StepAnswer): Promise<void> {

@@ -1,6 +1,6 @@
 {
   "name": "opencode-proxy",
-  "version": "3.0.1",
+  "version": "4.0.0",
   "description": "Runs inside OpenCode and sends each of its requests to the AI provider that serves the model.",
   "main": "dist/plugin.js",
   "type": "module",

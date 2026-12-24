@@ -56,6 +56,7 @@ interface Probe {
 interface HandleInput {
   readonly argument: {
     readonly request: { model: string; messages?: unknown; has_tools?: number; stream?: number; has_max_tokens?: number; max_tokens?: bigint | number };
+    readonly headers: readonly { readonly name: string }[];
     readonly token: bigint;
     readonly account?: string | null;
   };
@@ -254,7 +255,7 @@ export default {
         if (delay > 0) await waited(delay);
         const id = first ? firstAskModel : model;
         const models = asks < emptyUntilAsk ? [] : (offered ?? [id]).map((one) => ({ id: one, name: one, ...limits }));
-        return { provider: answeredName, models, has_ranking: 0, default_model: model };
+        return { provider: answeredName, models, has_ranking: 0, default_model: model, asked_headers: ["x-opencode-session"] };
       },
       async handle(input: HandleInput) {
         const { request, token } = input.argument;
@@ -263,7 +264,7 @@ export default {
         probe.handledAccounts.push(input.argument.account ?? null);
         recorded(`handled ${token}`);
         probe.handledMaxTokens.push(request.has_max_tokens === 1 ? request.max_tokens ?? null : null);
-        if (requests !== undefined) appendFileSync(requests, `${jsonOf(request)}\n`);
+        if (requests !== undefined) appendFileSync(requests, `${jsonOf({ ...request, header_names: input.argument.headers.map((header) => header.name.toLowerCase()) })}\n`);
         if (reads !== undefined && request.has_tools === 1 && !jsonOf(request.messages).includes(TOOL_CALL)) return stream(toolCall(request.model, reads), undefined);
         if (offered !== undefined && !offered.includes(request.model)) return handled("410", name, request);
         if (jsonOf(request.messages).includes(SUMMARY_TEMPLATE_END)) return used(stream(streamed(request.model, `${SUMMARY_HEADING}\nserved by ${name}`), undefined), tokensUsed);
@@ -298,6 +299,9 @@ export default {
         probe.cancelled.push(token);
         recorded(`cancelled ${token}`);
         end();
+      },
+      cancel_next(input: { argument: { token: bigint } }) {
+        return this.cancel(input);
       },
       next,
       release_stream(input: { stream: Stream }) {
