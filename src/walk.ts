@@ -44,6 +44,9 @@ interface Exchange {
   failureBody?: string;
 }
 
+/** With what the user picks another model in OpenCode, which goes on asking for the picked one. */
+const PICK_MODEL = "/models";
+
 function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArgument {
   const { settings, servedBy } = exchange.walker;
   const before = servedBy.get(exchange.request.model ?? "");
@@ -57,6 +60,7 @@ function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArg
     operation: exchange.request.operation,
     refreshed: exchange.refreshed ? 1 : 0,
     interface_command: settings.interfaceCommand,
+    pick_model: PICK_MODEL,
     ...(before === undefined ? {} : { served_by: before }),
     ...(exchange.session === undefined ? {} : { session: exchange.session }),
     ...(walk === undefined ? {} : { walk }),

@@ -173,14 +173,14 @@ export class Catalog {
 
   /**
    * The provider to ask for the model of the one that goes by `name`, or why nobody is, as the beginning of a sentence.
-   * @implNote Of two plugins of one name each is asked for what it alone offers, one that is withheld counted too, so that
-   * neither gets what the user sends the other.
+   * @implNote A plugin is asked only for a model it lists, also when it alone goes by the name: another of that name may not
+   * have answered yet. One that is withheld counts too, so that neither of two gets what the user sends the other.
    */
   whoOffers(name: string, model: string): Provider | string {
     const named = this.#options.providers().filter((provider) => this.#offerOf(provider)?.name === name);
-    const [first, second] = named.length > 1 ? named.filter((provider) => this.#offerOf(provider)!.models.has(model)) : named;
+    const [first, second] = named.filter((provider) => this.#offerOf(provider)!.models.has(model));
     if (second !== undefined) return `the plugins ${this.#options.pluginOf(first!)} and ${this.#options.pluginOf(second)} both offer ${model} as ${name}`;
-    if (first === undefined) return named.length > 1 ? `no plugin that goes by ${name} offers ${model}` : `the provider ${name} is not running any more`;
+    if (first === undefined) return named.length > 0 ? `the provider ${name} does not offer ${model}` : `the provider ${name} is not running any more`;
     return this.#isWithheld(first) ? `the provider ${name} was switched off` : first;
   }
 
