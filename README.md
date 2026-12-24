@@ -53,7 +53,8 @@ hosts its own, asks
 the running host for the service `opencode-proxy:opencode-plugin` and calls it with the context OpenCode hands a
 plugin. The service is the `setup` of an OpenCode 2.x plugin: it answers the cleanup OpenCode calls when the project
 folder unloads. OpenCode is a client and a server, and a plugin runs in the server, once per project folder. The entry
-names a service id, never proxy code.
+names a service id, never proxy code. The manifest declares `frontDoor`, so runtime runs this plugin only for the loaders
+that require it, whatever the settings all loaders read enable.
 
 `setup` adds the provider `<providerId>` through `provider.transform`: the package
 `@opencode/ai/providers/anthropic-compatible`, which is OpenCode's own client for the Anthropic wire, the catalog's
@@ -65,7 +66,7 @@ OpenCode finds the small model for a title.
 
 OpenCode unloads and loads every plugin after one that changed, so an unload ends no request: it takes the registrations
 back and answers `finished`, which settles once none of the requests runs any more, and until then the entry keeps the
-host.
+host. `settled` answers the same at any time, so the entry finds a moment to stop the host at which no answer is cut.
 
 Every request a session makes to that provider (`primary`, `compaction`, `title` and `generate`) reaches the
 `http.request` hook, which sets the event's `response`, so OpenCode never opens a connection. OpenCode's
@@ -82,9 +83,16 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
 - OpenCode loads plugins one after another and holds every prompt until all are loaded, so the entry starts the host
   beside it, and only a request for a model of this provider waits for it.
 - OpenCode takes another vendor's model, without a word, for a prompt whose model it does not list, unless the session
-  names it. So the entry keeps the models last offered and lists them at once, and before a prompt it lists the model
-  OpenCode would pick if it is this provider's and missing. After `opencode.providerId` changed, a model last used under
-  an earlier id is still this provider's.
+  names it. So the entry keeps the models last offered in OpenCode's plugin store and lists them at once, and before a
+  prompt it lists the model OpenCode would pick if it is this provider's and missing. OpenCode's terminal picks for
+  itself and names the pick as if the user had, so while the host starts the entry holds a first prompt against what the
+  user chose (the agent's model, the configured one, the terminal's own list of recent ones) and moves the session to
+  the model meant. After `opencode.providerId` changed, a model last used under an earlier id is still this provider's.
+- OpenCode's desktop app keeps the user's pick to itself, so the entry never moves its session, and leaves any prompt to
+  a vendor the user set up alone. A prompt to one of OpenCode's free models that nobody is known to have chosen waits
+  for the host. It is refused once when none comes, and not again until the host ran, or never while the user has
+  `opencode-proxy` disabled. The app's is also refused, once a session, when a model of this provider was used before
+  and the host only just came. `RULES` in the entry is the whole of it, row by row.
 - OpenCode lays the providers the user configured over what a plugin lists. An id that is one of theirs is theirs: the
   entry answers no request to it, lists no model under it once the host is up, and tells so on its error output.
 - OpenCode runs the hooks that stood when a request began, so the entry hands this `setup` a context of its own: it
@@ -125,23 +133,36 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   models changed, which asks OpenCode to `reload` its providers, since OpenCode's server runs for days. It reports a
   provider that joins or leaves at once, so one that comes and goes between two requests counts too. An answer
   refused on its way into C, or by it, counts as failed, so the provider is asked again after the usual pause.
-- `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`, and the settings file C names to the
-  user from its `settings_file`.
+- `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`.
 - `src/zone.ts`: the machine's zone offset and its en-US and en-GB short names at an instant, from `Intl`; C chooses
   the name a reset is given in.
 
 ## What reaches the upstream
 
 A request that carries a prompt reaches it only while the user mapped no model and this session, which is as long as
-OpenCode's process holds the host, had no provider. The decision is `routing.step`'s, over the slots `catalog_read`
-answers.
+OpenCode's process holds the host, was to run no provider. The decision is `routing.step`'s, over the slots `catalog_read`
+answers and, before anything goes upstream or is refused, over what runtime's `session` tells of every enabled
+`forebay.provider`.
 
 | the provider that would serve the model | nothing mapped | the model, or any other, mapped |
 | --- | --- | --- |
 | runs | served by it | served by the slot's, or by the default |
 | has not answered which models it serves, or its answer was refused | waits for the round, then 503 "has not answered yet", and 10 s after it was first asked "has not answered" | the same, naming it |
 | ran in this session and left | 503 "is not running", naming it | the same |
-| was never offered in this session | the upstream | 503 "is not running", naming it |
+| was to run and is starting, late, paused or not reached yet | 503 "is not there yet", naming it and the reason | the same |
+| was to run and was given up, could not start or was left out | 503 "is not running", naming it and the reason | the same |
+| runs, but the user switched it off | 503 "is switched off", naming it and how to go on | the same, or the next target |
+| was enabled after the session began | the upstream | 503 naming it and what to do |
+| was never to run in this session | the upstream | 503 "is not running", naming it |
+| cannot be told, as the session's records cannot be read | 503 saying so | the same |
+
+A host keeps the providers it began with. **One switched off meanwhile gets no prompt from that moment**, from any
+project folder, and none goes upstream for it. Before each request, and again right before a provider is called, the
+proxy asks runtime's `session` which are off, which reads the loader's settings files and nothing else. An answer that is
+running ends as it is, and a provider switched on again serves the next request. Its models leave OpenCode's list and come
+back to it within about 2 seconds. Settings that cannot be read, as while an editor writes them, leave every
+provider as it was, and the log says so once. What is switched off is the plugin that provides a provider, whatever name
+the provider answers to be.
 
 A count of tokens is answered as its message would be, but for a model that is served with an estimate made here, which
 the log says; a batch and any other prompt is a 400 but in that one case, and so is every other request that came with a
@@ -153,18 +174,50 @@ Of two providers that offer a model the user mapped to neither, the first in ord
 which models it serves the other does. The log says once when a model moves (`beta served ..., which alpha served
 before`); a slot in the model map keeps it at one.
 
+## What changes while OpenCode runs
+
+**A model the user chooses answers from the next prompt on**, in every project folder. Before each request, and again after
+each target that failed, the proxy asks runtime's `session` for `routing.modelMap` as it stands and hands it to the catalog, so
+a prompt that runs follows the map too: one the user took out gets nothing, one they put in may be asked, and no target is
+asked twice for one prompt. A file that is cut short or gone, or that holds no map, leaves the models as they were, and the
+log says so once. The rest of the settings are read at the start.
+
+**OpenCode's list follows within about 2 seconds, without a prompt**, since OpenCode reads it before it asks the proxy anything:
+every 2 seconds the proxy looks whether the map or what is switched off changed. The map changes no name in the list, which
+holds what the providers offer; it changes the sizes, each being the smallest of the targets a model goes to
+(`served_entries`). OpenCode then shortens a conversation that is too long for a new, smaller target by itself before it
+sends the next prompt (observed with 2.5.1 and 2.6.6, `test/opencode.test.ts`). A provider that is switched off keeps
+counting with its size, so that switching one off shortens nothing.
+
+**A provider that cannot serve leaves the prompt to the next target** at a 401, 402, 403, 410, 502, 503, 504 or 529, as one that
+is limited does. After a 410, which says that a model went, the providers are asked anew for theirs, and the prompt goes to
+what the map gives over the new list.
+
+In a session with no provider and no map a loader's entry refuses a prompt itself, since nobody who took a model of this
+provider meant the upstream: the service's `isBare` tells it, and every other refusal is this proxy's, whose reason names the provider.
+
 OpenCode asks again after a 503 up to 10 times, telling the reason only as a retry, so each 503 carries
-`x-should-retry: false` but "has not answered yet", which another try may end. OpenCode then ends the turn at once with
-the reason as its error, whatever the status, and `test/opencode.test.ts` holds it to that.
+`x-should-retry: false` but "has not answered yet" and "is not there yet", which another try may end. The reason a provider is missing can hold paths and a plugin's own words, so it goes
+to OpenCode's screen and the log alone, never upstream. After one that is not to be repeated OpenCode ends
+the turn at once with the reason as its error, whatever the status, and `test/opencode.test.ts` holds it to that.
 
 ## Configuration
 
 `plugin.json`'s `config.defaults` hold `upstream`, the placeholder authorization OpenCode's model client is given as
 its key, OpenCode's provider id, name and base URL, and the routing profile under `routing`: no tier pattern, so every
-provider's models are listed directly, the default limits and the login command the no-model reply names. A stored
+provider's models are listed directly, the default limits and the command the no-model reply names. A stored
 model map goes under `routing.modelMap`, each slot a list of `{provider, model}`. `settings` declares each of those
 defaults by its dotted key, with its type, its layer (portable) and its label, which is what spisor-interface lists as
 the proxy's settings.
+
+**A model whose provider states no window is offered to OpenCode with `routing.defaultContext`**, 200,000 tokens, and the
+log names it once. No loader's step stands between, as for Claude Code, and OpenCode takes 0 as unknown, which is worse
+than a guess (observed with 2.6.6, the compacting with 2.5.1 too): it then never compacts ahead, only once the server refuses a prompt as too
+long, and never lowers the maximum it asks for to the room left. With a window it does both, compacting at
+170,000 of 200,000 tokens. So state the window of a smaller model at its provider, or set `routing.defaultContext`: a server
+that cuts a long prompt without a word is noticed by neither. `/v1/models`, which another plugin may ask for, leaves a
+size no provider stated out. `routing.defaultOutput` stands for an output limit nobody stated, since OpenCode sends that
+number as the maximum of every request, and 32,000 when it is told 0.
 
 ## Testing
 
