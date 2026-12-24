@@ -253,6 +253,7 @@ export async function walk(walker: Walker, request: Walked, outlet: Outlet): Pro
       const report = await performed(exchange, answer);
       if (report === undefined || answer.walk === undefined) break;
       noteServed(exchange, answer, report);
+      if (signal.aborted) break;
       answer = await nextStep(exchange, answer, report);
     }
   } finally {
