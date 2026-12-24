@@ -125,6 +125,7 @@ export class Catalog {
    * @implNote Requests share the catalog, so of two readings at once the one begun later counts, whichever ends first.
    */
   async follow(): Promise<void> {
+    this.#refuseOnceReleased();
     const reading = this.#readChoice();
     this.#readings.add(reading);
     await reading.finally(() => this.#readings.delete(reading));
@@ -195,6 +196,10 @@ export class Catalog {
     await Promise.allSettled(this.#readings);
   }
 
+  #refuseOnceReleased(): void {
+    if (this.#released) throw new Error("the catalog was released, so the proxy is stopping");
+  }
+
   #end(): void {
     this.#released = true;
     this.#listeners.clear();
@@ -248,7 +253,7 @@ export class Catalog {
   }
 
   async #read(): Promise<Snapshot> {
-    if (this.#released) throw new Error("the catalog was released, so the proxy is stopping");
+    this.#refuseOnceReleased();
     const read = await this.#options.routing.catalog_read({ argument: { catalog: this.#handle } });
     read.implementations.forEach((implementation, index) => {
       const provider = this.#byName.get(implementation);
