@@ -1,9 +1,18 @@
 {
-  "api": 1,
   "importName": "opencode-proxy",
   "id": "opencode-proxy",
-  "version": "3.0.1",
+  "version": "4.0.0",
   "language": "typescript",
+  "contracts": {
+    "weivel.typescript": 1,
+    "opencode-proxy:opencode-plugin": 1,
+    "forebay.flow.0": 1,
+    "anthropic": 1,
+    "spisor.session": 1,
+    "weivel.config": 1,
+    "weivel.log": 1,
+    "forebay.connector": 1
+  },
   "entry": "dist/plugin.js",
   "bundle": {
     "entry": "src/plugin.ts"
@@ -12,7 +21,7 @@
   "capabilities": {
     "provides": [],
     "consumes": [
-      "forebay.provider"
+      "forebay.connector"
     ]
   },
   "services": {
@@ -20,11 +29,11 @@
       "opencode-proxy:opencode-plugin"
     ],
     "consumes": [
-      "routing",
-      "anthropic",
-      "session",
-      "weivel.config",
-      "weivel.log"
+      {"id": "forebay.flow.0", "optional": false},
+      {"id": "anthropic", "optional": false},
+      {"id": "spisor.session", "optional": false},
+      {"id": "weivel.config", "optional": false},
+      {"id": "weivel.log", "optional": false}
     ]
   },
   "frontDoor": {},

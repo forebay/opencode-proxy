@@ -42,6 +42,10 @@ function familyOf(id: string): string | undefined {
   return tier === undefined ? undefined : `claude-${tier}`;
 }
 
+function takesImages({ has_takes, takes }: CatalogModel): boolean {
+  return has_takes === 1 && (takes ?? []).includes("image");
+}
+
 function modelOf(entry: CatalogModel, providerID: string): ModelInfo {
   const family = familyOf(entry.id);
   return {
@@ -50,7 +54,7 @@ function modelOf(entry: CatalogModel, providerID: string): ModelInfo {
     providerID,
     name: entry.name!,
     ...(family === undefined ? {} : { family }),
-    capabilities: { tools: true, input: ["text"], output: ["text"] },
+    capabilities: { tools: true, input: takesImages(entry) ? ["text", "image"] : ["text"], output: ["text"] },
     compatibility: ANTHROPIC_ONLY,
     variants: [],
     time: { released: 0 },

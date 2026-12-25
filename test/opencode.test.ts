@@ -46,13 +46,13 @@ function proxyInstall(settings: Record<string, unknown>): Install {
 
 function providerInstall(id: string, settings: Record<string, unknown>): Install {
   const manifest = {
-    api: 1,
+    contracts: { [`weivel.${LANGUAGE}`]: 1, "forebay.connector": 1, "weivel.config": 1, [`${id}:probe`]: 1 },
     importName: id,
     id,
     version: "1.0.0",
     language: LANGUAGE,
     entry: "index.js",
-    capabilities: { provides: ["forebay.provider"] },
+    capabilities: { provides: ["forebay.connector"] },
     services: { consumes: ["weivel.config"], provides: [`${id}:probe`] },
     config: { defaults: {} },
   };
@@ -253,7 +253,8 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
 
     expectServed(await opencode(version, within, ["run", "--auto", "-m", `forebay/${model}`, "read the note"]));
 
-    const decoded = linesOf(requests).map((line) => JSON.parse(line) as { model: string; messages: { role: string; content: object[] }[] });
+    const decoded = linesOf(requests).map((line) => JSON.parse(line) as { model: string; messages: { role: string; content: object[] }[]; header_names: string[] });
+    for (const { header_names } of decoded) expect(header_names, "only what the connector asked for").toEqual(["x-opencode-session"]);
     expect(new Set(linesOf(kinds))).toEqual(new Set(["title", "primary", "compaction"]));
     expect(decoded).toHaveLength(linesOf(kinds).length);
     const turns = decoded.flatMap(({ messages }) => messages);

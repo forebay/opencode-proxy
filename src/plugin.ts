@@ -2,11 +2,11 @@ import type { PluginContext } from "@weivel/typescript/context";
 import { Catalog } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import type { Proxy } from "./fetch.js";
-import { ANTHROPIC_ENUM_NAMES, LOG_ENUM_NAMES, PROVIDER_ENUM_NAMES, ROUTING_ENUM_NAMES, type Anthropic, type Config, type Enums, type Log, type LogLine, type Provider, type Routing, type Session, type SessionPlan } from "./services.js";
+import { ANTHROPIC_ENUM_NAMES, LOG_ENUM_NAMES, CONNECTOR_ENUM_NAMES, ROUTING_ENUM_NAMES, type Anthropic, type Config, type Enums, type Log, type LogLine, type Connector, type Routing, type Session, type SessionPlan } from "./services.js";
 import { modelMapReader, readSettings } from "./settings.js";
 import { setupOf, type OpencodePlugin } from "./setup.js";
 
-const PROVIDER_CAPABILITY = "forebay.provider";
+const CONNECTOR_CAPABILITY = "forebay.connector";
 
 /** The service OpenCode's in-process entry asks for: the `setup` of an OpenCode plugin. */
 const OPENCODE_PLUGIN_SERVICE = "opencode-proxy:opencode-plugin";
@@ -43,7 +43,7 @@ function enumsOf(context: PluginContext, reached: { routing: Routing; anthropic:
   return {
     routing: context.requireEnums(services.enumsOf(reached.routing), ROUTING_ENUM_NAMES, "routing"),
     anthropic: context.requireEnums(services.enumsOf(reached.anthropic), ANTHROPIC_ENUM_NAMES, "anthropic"),
-    provider: context.requireEnums(capabilities.enumsOf(context.capability(PROVIDER_CAPABILITY)), PROVIDER_ENUM_NAMES, PROVIDER_CAPABILITY),
+    connector: context.requireEnums(capabilities.enumsOf(context.capability(CONNECTOR_CAPABILITY)), CONNECTOR_ENUM_NAMES, CONNECTOR_CAPABILITY),
     log: context.requireEnums(services.enumsOf(reached.log), LOG_ENUM_NAMES, "weivel.log"),
   };
 }
@@ -65,7 +65,7 @@ function logWriter(log: Log, enums: Enums): (lines: readonly LogLine[]) => void 
  */
 async function planOf(session: Session, nameOf: (plugin: string) => string): Promise<SessionPlan> {
   try {
-    const { plugins } = await session.providers_of({ argument: { service: PROVIDER_CAPABILITY } });
+    const { plugins } = await session.providers_of({ argument: { service: CONNECTOR_CAPABILITY } });
     return { providers: plugins.map(({ id, is_serving, is_awaited, is_next_session, is_switched_off, reason }) => ({ id: nameOf(id), is_serving, is_awaited, is_next_session, is_switched_off, reason })) };
   } catch (error) {
     const { detail, fix } = error as { detail?: string | null; fix?: string | null };
@@ -88,22 +88,22 @@ function switchedOffReader(session: Session, warn: (message: string) => void): (
 }
 
 async function started(context: PluginContext): Promise<Running> {
-  const routing = required<Routing>(context, "routing");
+  const routing = required<Routing>(context, "forebay.flow.0");
   const anthropic = required<Anthropic>(context, "anthropic");
   const log = required<Log>(context, "weivel.log");
-  const session = required<Session>(context, "session");
+  const session = required<Session>(context, "spisor.session");
   const enums = enumsOf(context, { routing, anthropic, log });
   const settings = await readSettings(required<Config>(context, "weivel.config"));
-  const providerType = context.capability<Provider>(PROVIDER_CAPABILITY);
+  const connectorType = context.capability<Connector>(CONNECTOR_CAPABILITY);
   const writeLog = logWriter(log, enums);
   const warn = (message: string): void => writeLog([{ level: enums.routing.forebay_log_level.FOREBAY_LOG_WARN, message }]);
   const switchedOff = switchedOffReader(session, warn);
   const limits = await routing.limits({});
-  const providers = (): Provider[] => context.capabilities.all(providerType);
-  const pluginOf = (provider: Provider): string | undefined => context.capabilities.providerOf(provider);
+  const providers = (): Connector[] => context.capabilities.all(connectorType);
+  const pluginOf = (connector: Connector): string | undefined => context.capabilities.providerOf(connector);
   const catalog = await Catalog.opened({ providers, pluginOf, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, modelMap: modelMapReader(session, settings, warn), switchedOff, writeLog, now: steadyNow });
   if (providers().length > 0) catalog.noticed();
-  const unwatch = context.capabilities.watch(providerType, () => catalog.noticed());
+  const unwatch = context.capabilities.watch(connectorType, () => catalog.noticed());
   const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedBy: new Map(), sessionPlan: () => planOf(session, (plugin) => catalog.nameOf(plugin)), writeLog, warn };
   const unregister = context.services.register(context.service<OpencodePlugin>(OPENCODE_PLUGIN_SERVICE), setupOf(proxy));
   return { catalog, unregister, unwatch };
