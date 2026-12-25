@@ -19,8 +19,13 @@ jobs:
       node_build: npm run build
       node_test: npm test
 
+  numbers:
+    uses: intisy/workflows/.github/workflows/released-numbers.yml@adcfce49ecca43a8039a7d87fb26f846e1704752
+    with:
+      commit: adcfce49ecca43a8039a7d87fb26f846e1704752
+
   promote:
-    needs: test
+    needs: [test, numbers]
     uses: intisy/workflows/.github/workflows/promote.yml@main
     permissions:
       contents: write
