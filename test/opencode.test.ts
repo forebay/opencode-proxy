@@ -17,6 +17,8 @@ const NOWHERE = "http://127.0.0.1:9";
 const SETUP_BOUND = 600_000;
 const RUN_BOUND = 300_000;
 const OPENCODE_BOUND = 180_000;
+/** It compacts by the whole context, whatever the family. */
+const OLDEST_VERSION = OPENCODE_VERSIONS[0];
 const LISTED_BOUND = 60_000;
 const TEARDOWN_BOUND = 120_000;
 
@@ -116,6 +118,19 @@ async function listedModels(version: string, within: Scratch): Promise<Ran> {
   for (;;) {
     const listed = await opencode(version, within, ["models"]);
     if (listed.stdout.includes(MODEL_REFERENCE) || Date.now() > until) return listed;
+  }
+}
+
+/** The context OpenCode holds for the proxy's model, asked for until it lists that model. */
+async function contextOfModel(version: string, within: Scratch): Promise<number | undefined> {
+  const until = Date.now() + LISTED_BOUND;
+  const path = `/api/model?${new URLSearchParams({ "location[directory]": within.project })}`;
+  for (;;) {
+    const listed = await opencode(version, within, ["api", "GET", path]);
+    expect(listed.code, listed.stderr).toBe(0);
+    const { data } = JSON.parse(listed.stdout) as { data: { id: string; limit: { context: number } }[] };
+    const model = data.find(({ id }) => id === MODEL);
+    if (model !== undefined || Date.now() > until) return model?.limit.context;
   }
 }
 
@@ -227,6 +242,15 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
     expectListed(listed);
     expectServed(first);
     expectServed(second);
+  }, RUN_BOUND);
+
+  it("has OpenCode hold a Claude model to a part of a large context, once it does so for Anthropic's own", async () => {
+    const within = await scratch({ context: "1000000", output: "64000" });
+
+    const context = await contextOfModel(version, within);
+
+    await expectIsolated(version, within);
+    expect(context).toBe(version === OLDEST_VERSION ? 1_000_000 : 432_000);
   }, RUN_BOUND);
 
   it("serves two OpenCode processes started together in one home OpenCode already set up", async () => {

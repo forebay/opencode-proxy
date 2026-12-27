@@ -288,6 +288,8 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     ["claude-haiku-4-5", "claude"],
     ["claude-3-5-sonnet-latest", "claude"],
     ["gpt-opus", undefined],
+    ["gpt-luna", undefined],
+    ["gemini-flash-lite", undefined],
   ])("declares %s to be of the family %s, never of a small one that would get the titles, and to take text alone, since no catalog says it takes images", async (model, family) => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain", { model })]);
 
