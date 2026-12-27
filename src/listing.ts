@@ -1,87 +1,73 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Snapshot } from "./catalog.js";
-import { contestedIds, withOwnIds, type Entry } from "./own-id.js";
+import { fullId, ownIdsOf, type Entry } from "./own-id.js";
 
-/** What a prompt for a model would come to: a provider is asked, nobody is, or C wants the record of who served it read first. */
-export type Foreseen = "asked" | "refused" | "unread";
+/** Raised with every change of what is kept, so that no version takes over what another left. */
+const LISTED = Symbol.for("opencode-proxy listed 1");
 
-interface Read {
-  readonly entries: readonly Entry[];
-  readonly snapshot: Snapshot;
-  readonly contested: readonly string[];
+/**
+ * What was listed so far in this process by the proxy whose folder that is.
+ * @implNote A loader replaces its host within one process, which loads this module anew, so a variable of the module would forget it.
+ */
+export function listedIn(folder: string): Map<string, Entry> {
+  const holder = globalThis as { [LISTED]?: Map<string, Map<string, Entry>> };
+  const folders = (holder[LISTED] ??= new Map());
+  if (!folders.has(folder)) folders.set(folder, new Map());
+  return folders.get(folder)!;
 }
 
 /**
- * The models OpenCode is told of: C's entries, and beside them each model of several providers by its own id while a prompt for that id
- * would be answered.
- * @implNote OpenCode sends nothing for an id it does not list, so a session that goes on with such an id would end before anybody is asked.
+ * The models OpenCode is told of: C's entries, beside them each model of several providers by its own id, and whatever was listed before.
+ * @implNote OpenCode sends nothing for an id it does not list: it ends the prompt, or silently takes another model, also another vendor's.
+ * So who picked an id is refused by this proxy, with the reason, once nobody can be asked for it.
  */
 export class Listing {
-  readonly #foresee: (model: string, snapshot: Snapshot) => Promise<Foreseen>;
+  readonly #listed: Map<string, Entry>;
   readonly #changed: () => void;
-  #entries: readonly Entry[] = [];
-  #read: Read | undefined;
-  #isDue = false;
-  #isUnsure = false;
-  #isStopped = false;
-  #running: Promise<void> | undefined;
+  readonly #named = new Set<string>();
+  #read: readonly Entry[] = [];
+  #entries: readonly Entry[];
 
-  /** `foresee` never fails; `changed` is called whenever the entries are others than before. */
-  constructor(foresee: (model: string, snapshot: Snapshot) => Promise<Foreseen>, changed: () => void) {
-    this.#foresee = foresee;
+  /** `changed` is called whenever the entries are others than before. */
+  constructor(listed: Map<string, Entry>, changed: () => void) {
+    this.#listed = listed;
     this.#changed = changed;
+    this.#entries = [...listed.values()];
   }
 
   get entries(): readonly Entry[] {
     return this.#entries;
   }
 
-  /** Whether an id is left out only because the record of who served it was never read. */
-  get isUnsure(): boolean {
-    return this.#isUnsure;
+  /** The provider the model of this id was last listed for, once that offers it no more. */
+  goneFrom(id: string): string | undefined {
+    const source = this.#listed.get(id)?.source;
+    return this.#read.some((entry) => isDeepStrictEqual(entry.source, source)) ? undefined : source?.provider;
+  }
+
+  /** Lists the model of this full id, once a provider offers it, also while that one does alone. */
+  name(id: string): void {
+    if (this.#named.has(id)) return;
+    this.#named.add(id);
+    this.#list(this.#read);
   }
 
   /**
-   * Lists what was read of the providers.
-   * @implNote Every request reads them, and asking C about each contested model takes a millisecond or so of the time all requests share.
+   * Lists what was read of the providers, which every request reads, so nothing is made of it unless it changed.
+   * @implNote What went keeps its place and its last sizes. A full id C lists no more follows its model while that is offered.
    */
-  tell(entries: readonly Entry[], snapshot: Snapshot): void {
-    if (this.#read !== undefined && isDeepStrictEqual([this.#read.entries, this.#read.snapshot], [entries, snapshot])) return;
-    this.#read = { entries, snapshot, contested: contestedIds(entries) };
-    this.again();
+  tell(read: readonly Entry[]): void {
+    if (isDeepStrictEqual(read, this.#read)) return;
+    this.#read = read;
+    this.#list(read);
   }
 
-  /** Lists what was read last anew, as after a change of who served a model. */
-  again(): void {
-    if (this.#read === undefined || this.#isStopped) return;
-    if (this.#read.contested.length === 0 && this.#running === undefined) return this.#keep(this.#read.entries);
-    this.#isDue = true;
-    this.#running ??= this.#listed().finally(() => (this.#running = undefined));
-  }
-
-  /** Settles once all that was told is listed. */
-  async settled(): Promise<void> {
-    await this.#running;
-  }
-
-  /** Has it change no more, which `settled` then waits for. */
-  stop(): void {
-    this.#isStopped = true;
-  }
-
-  async #listed(): Promise<void> {
-    while (this.#isDue && !this.#isStopped) {
-      this.#isDue = false;
-      const { entries, snapshot, contested } = this.#read!;
-      const foreseen: Foreseen[] = [];
-      for (const model of contested) foreseen.push(await this.#foresee(model, snapshot));
-      if (this.#isStopped) return;
-      this.#isUnsure = foreseen.includes("unread");
-      this.#keep(withOwnIds(entries, contested.filter((_model, index) => foreseen[index] === "asked")));
+  #list(read: readonly Entry[]): void {
+    for (const entry of read) {
+      const id = fullId(entry.source);
+      if (this.#listed.has(id) || this.#named.has(id)) this.#listed.set(id, { ...entry, id, name: `${entry.stated} (${entry.source.provider})` });
     }
-  }
-
-  #keep(entries: readonly Entry[]): void {
+    for (const entry of [...read, ...ownIdsOf(read)]) this.#listed.set(entry.id, entry);
+    const entries = [...this.#listed.values()];
     if (isDeepStrictEqual(entries, this.#entries)) return;
     this.#entries = entries;
     this.#changed();

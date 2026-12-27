@@ -44,13 +44,19 @@ export class FakeOpencode implements OpencodeContext {
     },
   };
 
+  /** How often the plugin had OpenCode list its models anew. */
+  reloads = 0;
+
   readonly provider = {
     transform: async (callback: (editor: ProviderEditor) => void): Promise<Registration> => {
       const { dispose } = registeredIn(this.#transforms, callback);
       this.#rebuilt();
       return { dispose: async () => dispose().then(() => this.#rebuilt()) };
     },
-    reload: async (): Promise<void> => this.#rebuilt(),
+    reload: async (): Promise<void> => {
+      this.reloads += 1;
+      this.#rebuilt();
+    },
   };
 
   /** The session each session was begun by, as OpenCode tells it of one an agent began. */

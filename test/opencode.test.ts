@@ -7,7 +7,9 @@ import { bundled, homeWith, HOST_ID, LANGUAGE, processRecords, REPOSITORY, type 
 import { installedOpencode, isolatedEnvironment, madeFolders, OPENCODE_VERSIONS, opencodeBinary, processesOf, ranOpencode, startedServer, withoutCredentials, withVariables, type Ran } from "./fixtures/opencode-cli.js";
 import { interrupterSource } from "./fixtures/interrupter.js";
 import { bundledHost, entrySource, pinnedKoffi } from "./fixtures/opencode.js";
+import { OWN_ANSWER, ownProvider } from "./fixtures/own-provider.js";
 import { leakedFiles, realOpencodeFiles } from "./fixtures/real-home.js";
+import { openedTerminal, type Terminal } from "./fixtures/terminal.js";
 
 const MODEL = "claude-sonnet-4-5";
 const MODEL_REFERENCE = `forebay/${MODEL}`;
@@ -18,6 +20,8 @@ const SETUP_BOUND = 600_000;
 const RUN_BOUND = 300_000;
 const OPENCODE_BOUND = 180_000;
 const LISTED_BOUND = 60_000;
+/** Longer than the opencode-loader's entry waits for providers before it lists only what they offer, and than one is looked for. */
+const CHANGE_SHOWN_MILLISECONDS = 15_000;
 const TEARDOWN_BOUND = 120_000;
 
 /** One OpenCode home: the runtime home the host runs over, and OpenCode's own folders under it. */
@@ -75,6 +79,16 @@ export default {
 `;
 }
 
+/** A plugin of OpenCode's that writes whose model each prompt is about to be sent to into `file`, each on a line. */
+function askedSource(file: string): string {
+  return `import { appendFileSync } from "node:fs";
+export default {
+  id: "asked",
+  setup: (context) => context.session.hook("http.request", ({ kind, model }) => void (kind === "primary" && appendFileSync(${JSON.stringify(file)}, model.providerID + "/" + model.id + "\\n"))).then(() => undefined),
+};
+`;
+}
+
 function opencodeFolder(base: string): string {
   return join(base, "opencode");
 }
@@ -84,7 +98,7 @@ function configDirectoryOf(base: string): string {
 }
 
 /** A runtime home with the proxy under `settings` and one test provider installed, and OpenCode's folders isolated under it. */
-async function scratch(provider: Record<string, unknown> = {}, settings: Record<string, unknown> = {}, others: readonly Install[] = []): Promise<Scratch> {
+async function scratch(provider: Record<string, unknown> = {}, settings: Record<string, unknown> = {}, others: readonly Install[] = [], isBeside = false): Promise<Scratch> {
   const home = await homeWith([proxyInstall(settings), providerInstall("alpha", provider), ...others], (base) => isolatedEnvironment(opencodeFolder(base), configDirectoryOf(base)));
   const opencode = opencodeFolder(home.base);
   const configDirectory = configDirectoryOf(home.base);
@@ -92,7 +106,7 @@ async function scratch(provider: Record<string, unknown> = {}, settings: Record<
   madeFolders(home.environment, [project, join(configDirectory, "plugins")]);
   const listens = join(opencode, "listens.log");
   const koffi = join(opencode, "koffi.json");
-  writeFileSync(join(configDirectory, "plugins", "weivel-host.ts"), entrySource({ bundle: hostBundle, runtime: home.runtime, language: LANGUAGE, hostId: HOST_ID, plugin: "opencode-proxy", service: SERVICE, listens, koffi }));
+  writeFileSync(join(configDirectory, "plugins", "weivel-host.ts"), entrySource({ bundle: hostBundle, runtime: home.runtime, language: LANGUAGE, hostId: HOST_ID, plugin: "opencode-proxy", service: SERVICE, listens, koffi, isBeside }));
   const env = withVariables(withoutCredentials(process.env), home.environment);
   const created = { home, opencode, project, listens, koffi, env };
   scratches.push(created);
@@ -174,6 +188,14 @@ export default {
 
 function linesOf(file: string): string[] {
   return readFileSync(file, "utf8").trim().split("\n");
+}
+
+/** Has the user switch the plugin off or on, as the interface stores it. */
+function switchedTo(home: Home, id: string, enabled: boolean): void {
+  const file = join(home.base, "portable", "settings.json");
+  const settings = JSON.parse(readFileSync(file, "utf8"));
+  settings.plugins[id].enabled = enabled;
+  writeFileSync(file, JSON.stringify(settings));
 }
 
 /** Every file under `directory` whose name is `name`. */
@@ -338,6 +360,70 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
     expectServed(resumed);
     expect((await opencode(version, within, ["models"])).stdout).toContain(`forebay/beta:${MODEL}`);
   }, RUN_BOUND);
+
+  describe.runIf(process.platform === "linux")("in its terminal", () => {
+    /** Sends the first prompt after `changed`, once what OpenCode lists had the time to follow it, and answers what came of it. */
+    async function promptedAfter(within: Scratch, changed: () => void): Promise<{ asked: string[]; written: string }> {
+      const own = await ownProvider();
+      const configDirectory = configDirectoryOf(within.home.base);
+      const asked = join(within.opencode, "asked.log");
+      writeFileSync(join(configDirectory, "opencode.json"), JSON.stringify(own.config));
+      writeFileSync(join(configDirectory, "plugins", "a-asked.js"), askedSource(asked));
+      let terminal: Terminal | undefined;
+      try {
+        expect((await opencode(version, within, ["run", "--title", "before", "-m", "own/m", "say hi"])).stdout).toContain(OWN_ANSWER);
+        terminal = await openedTerminal(opencodeBinary(version), within.project, within.env);
+        await terminal.picked("own");
+        await terminal.picked(MODEL);
+        expect(terminal.written()).toMatch(new RegExp(`Build ${MODEL} forebay(?!.*Build m own)`));
+        changed();
+        await new Promise((resolve) => setTimeout(resolve, CHANGE_SHOWN_MILLISECONDS));
+        await terminal.prompted("say hi", () => linesOf(asked).length > 1);
+        await expect.poll(terminal.written, { timeout: LISTED_BOUND }).toMatch(/served by|fix|pick /);
+        return { asked: linesOf(asked).slice(1), written: terminal.written() };
+      } finally {
+        await terminal?.closed();
+        await own.close();
+      }
+    }
+
+    it("lists the model it is configured for by its full id while one provider alone offers it, and asks that one", async () => {
+      const within = await scratch({}, {}, [], true);
+      writeFileSync(join(configDirectoryOf(within.home.base), "opencode.json"), JSON.stringify({ model: `forebay/alpha:${MODEL}` }));
+      const terminal = await openedTerminal(opencodeBinary(version), within.project, within.env);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, CHANGE_SHOWN_MILLISECONDS));
+        await terminal.picked("(alpha)");
+        expect(terminal.written()).toContain(`Build ${MODEL} (alpha) forebay`);
+        await terminal.prompted("say hi", () => /served by|fix|pick /.test(terminal.written()));
+
+        expect(terminal.written()).toContain("served by alpha");
+      } finally {
+        await terminal.closed();
+      }
+    }, RUN_BOUND);
+
+    it("asks no other than the picked model once a second provider offers that too, but says which to pick, also after another vendor's was used", async () => {
+      const within = await scratch({}, {}, [providerInstall("beta", { answersOnce: join(root!.base, `beta-${version}`) })]);
+
+      const { asked, written } = await promptedAfter(within, () => writeFileSync(join(root!.base, `beta-${version}`), ""));
+
+      expect(new Set(asked)).toEqual(new Set([MODEL_REFERENCE]));
+      expect(written).not.toContain("served by");
+      expect(written).toContain(`${MODEL} (choose a provider) forebay`);
+      expect(written).toContain(`pick alpha:${MODEL} or beta:`);
+    }, RUN_BOUND);
+
+    it("asks no other than the picked model once its only provider is gone, but says who is missing, also after another vendor's was used", async () => {
+      const within = await scratch();
+
+      const { asked, written } = await promptedAfter(within, () => switchedTo(within.home, "alpha", false));
+
+      expect(new Set(asked)).toEqual(new Set([MODEL_REFERENCE]));
+      expect(written).not.toContain("served by");
+      expect(written).toContain("the provider alpha is switched off");
+    }, RUN_BOUND);
+  });
 
   it("asks again by itself until a provider that has not answered yet did", async () => {
     const within = await mappedToAlpha({ firstAskDelay: "8000" });

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { messageOf } from "./error-message.js";
-import { Listing, type Foreseen } from "./listing.js";
+import { Listing } from "./listing.js";
 import type { Entry } from "./own-id.js";
 import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogReadAnswer, CatalogTimer, Handle, LogLine, Connector, ModelSource, Routing, RoutingEnums, RoutingProfile, Slot, Pair } from "./services.js";
 
@@ -25,8 +25,8 @@ export interface CatalogOptions {
   readonly pluginOf: (connector: Connector) => string | undefined;
   /** The plugins the user switched off by now. */
   readonly switchedOff: () => Promise<ReadonlySet<string>>;
-  /** What a prompt for the model would come to as the providers stand. */
-  readonly foresee: (model: string, snapshot: Snapshot) => Promise<Foreseen>;
+  /** What OpenCode was told of so far, by id, which is added to. */
+  readonly listed: Map<string, Entry>;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   readonly now: () => number;
 }
@@ -56,24 +56,31 @@ function timerKey(kind: number, round: number): string {
   return `${kind}:${round}`;
 }
 
-/** The model as its provider stated it: of two plugins that go by the name, the first that offers it, as C's entries take it. */
-function statedModel(providers: readonly CatalogProvider[], source: ModelSource): CatalogModel | undefined {
-  const named = providers.filter(({ provider }) => provider === source.provider);
-  return named.flatMap(({ models }) => models ?? []).find(({ id }) => id === source.model);
+/** The models as their providers stated them: of two plugins that go by one name, the first that offers it, as C's entries take it. */
+function statedModels(providers: readonly CatalogProvider[]): (source: ModelSource) => CatalogModel | undefined {
+  const stated = new Map<string, Map<string, CatalogModel>>();
+  for (const { provider, models } of providers) {
+    const named = stated.get(provider) ?? new Map<string, CatalogModel>();
+    for (const model of models ?? []) if (!named.has(model.id)) named.set(model.id, model);
+    stated.set(provider, named);
+  }
+  return ({ provider, model }) => stated.get(provider)?.get(model);
 }
 
 /** C's entries as a listing tells them, a size its provider did not state left out, since C fills in the settings'. */
 function listedModels({ entries, entry_sources, providers }: CatalogReadAnswer): CatalogModel[] {
+  const statedBy = statedModels(providers);
   return entries.map((entry, index) => {
-    const stated = statedModel(providers, entry_sources[index]!);
+    const stated = statedBy(entry_sources[index]!);
     return { ...entry, has_context: Number(stated?.context) > 0 ? 1 : 0, has_output: stated?.has_output === 1 ? 1 : 0 };
   });
 }
 
 function entriesOf({ served_entries, entry_sources, providers }: CatalogReadAnswer): Entry[] {
+  const statedBy = statedModels(providers);
   return served_entries.map((entry, index) => {
     const source = entry_sources[index]!;
-    return { ...entry, source, stated: statedModel(providers, source)?.name ?? source.model };
+    return { ...entry, source, stated: statedBy(source)?.name ?? source.model };
   });
 }
 
@@ -107,7 +114,7 @@ export class Catalog {
     this.#options = options;
     this.#handle = handle;
     this.#settings = options.settings;
-    this.#listing = new Listing((model, snapshot) => this.#foreseen(model, snapshot), () => this.#listeners.forEach((listener) => listener()));
+    this.#listing = new Listing(options.listed, () => this.#listeners.forEach((listener) => listener()));
   }
 
   static async opened(options: CatalogOptions): Promise<Catalog> {
@@ -171,25 +178,20 @@ export class Catalog {
 
   /**
    * The models as they were last read, each with the smallest sizes of what the map sends it to, the settings' standing in for
-   * those no provider stated.
+   * those no provider stated, and those listed before that nobody offers any more.
    */
   get entries(): readonly Entry[] {
     return this.#listing.entries;
   }
 
-  /** Whether a model is left out of them only because the record of who served it was never read. */
-  get isUnsure(): boolean {
-    return this.#listing.isUnsure;
+  /** Has `entries` hold the model of this full id also while its provider alone offers it. */
+  name(id: string): void {
+    this.#listing.name(id);
   }
 
-  /** Settles once `entries` are those of what was read last. */
-  listed(): Promise<void> {
-    return this.#listing.settled();
-  }
-
-  /** Has `entries` follow a change of who served a model. */
-  relist(): void {
-    this.#listing.again();
+  /** The provider that offered the listed model last, undefined while it does. */
+  goneFrom(model: string): string | undefined {
+    return this.#listing.goneFrom(model);
   }
 
   /** The provider the plugin answered to be, as the model map and the listing name it; its own name until it answered. */
@@ -232,10 +234,10 @@ export class Catalog {
     return () => void this.#listeners.delete(listener);
   }
 
-  /** Ends what the catalog does, and settles once no reading of the settings and no step runs any more. */
+  /** Ends what the catalog does, and settles once no reading of the settings runs any more. */
   async release(): Promise<void> {
     if (!this.#released) this.#end();
-    await Promise.allSettled([...this.#readings, this.#listing.settled()]);
+    await Promise.allSettled(this.#readings);
   }
 
   #refuseOnceReleased(): void {
@@ -245,7 +247,6 @@ export class Catalog {
   #end(): void {
     this.#released = true;
     this.#listeners.clear();
-    this.#listing.stop();
     clearTimeout(this.#looking);
     for (const timer of this.#timers.values()) clearTimeout(timer);
     this.#timers.clear();
@@ -306,18 +307,8 @@ export class Catalog {
     });
     const listed = listedModels(read);
     this.#warnOfAssumedWindows(read, listed);
-    const snapshot = { names: read.providers.map(({ provider }) => provider), catalog: read.providers, slots: read.slots, listed };
-    this.#listing.tell(entriesOf(read), snapshot);
-    return snapshot;
-  }
-
-  async #foreseen(model: string, snapshot: Snapshot): Promise<Foreseen> {
-    try {
-      return await this.#options.foresee(model, snapshot);
-    } catch (error) {
-      if (!this.#released) this.#warn(error);
-      return "refused";
-    }
+    this.#listing.tell(entriesOf(read));
+    return { names: read.providers.map(({ provider }) => provider), catalog: read.providers, slots: read.slots, listed };
   }
 
   /** Logs once of each model that the window OpenCode is told is the setting's. */

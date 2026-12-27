@@ -1,74 +1,65 @@
 import { describe, expect, it } from "vitest";
-import type { Snapshot } from "../src/catalog.js";
-import { Listing, type Foreseen } from "../src/listing.js";
+import { Listing } from "../src/listing.js";
 import type { Entry } from "../src/own-id.js";
 
-const SNAPSHOT: Snapshot = { names: ["alpha", "beta"], catalog: [], slots: [], listed: [] };
-
-/** The entries C gives for a model that both offer. */
-function contested(model: string): Entry[] {
-  return ["alpha", "beta"].map((provider) => ({ id: `${provider}:${model}`, name: model, stated: model, source: { provider, model } }) as Entry);
+/** The entries C gives for a model these providers offer, each with a context of its own. */
+function offered(model: string, contexts: Readonly<Record<string, number>>): Entry[] {
+  const providers = Object.keys(contexts);
+  return providers.map((provider) => {
+    const [id, name] = providers.length === 1 ? [model, model] : [`${provider}:${model}`, `${model} (${provider})`];
+    return { id, name, stated: model, source: { provider, model }, has_context: 1, context: contexts[provider]! } as Entry;
+  });
 }
 
-/** A listing whose questions wait until `answer` settles the oldest one. */
-function asked() {
-  const waiting: { model: string; settle: (foreseen: Foreseen) => void }[] = [];
-  const told: string[][] = [];
-  const listing: Listing = new Listing(
-    (model) => new Promise((settle) => waiting.push({ model, settle })),
-    () => told.push(listing.entries.map(({ id }) => id)),
-  );
-  const answer = async (foreseen: Foreseen): Promise<string> => {
-    const { model, settle } = waiting.shift()!;
-    settle(foreseen);
-    await new Promise((resolve) => setImmediate(resolve));
-    return model;
-  };
-  return { listing, told, answer, waiting };
+function told(listed = new Map<string, Entry>()) {
+  const changes: string[][] = [];
+  const listing: Listing = new Listing(listed, () => changes.push(listing.entries.map(({ id }) => id)));
+  const shown = (): unknown[] => listing.entries.map(({ id, name, context }) => [id, name, context]);
+  return { listing, changes, shown };
 }
+
+const PLAIN = ["one", "one (choose a provider)", 200];
+const EACH = [["alpha:one", "one (alpha)", 1000], ["beta:one", "one (beta)", 200]];
 
 describe("the list of models OpenCode is told", () => {
-  it("holds the plain id of those a prompt would be answered for, and is told once it is whole", async () => {
-    const { listing, told, answer } = asked();
-    listing.tell([...contested("one"), ...contested("two")], SNAPSHOT);
-
-    expect([await answer("refused"), told, await answer("asked")]).toEqual(["one", [["alpha:one", "beta:one", "alpha:two", "beta:two", "two"]], "two"]);
-    expect(listing.isUnsure).toBe(false);
+  it("holds a model of several providers for each and by its own id, with the smallest size, and says there that one has to be chosen", () => {
+    const { listing, shown } = told();
+    listing.tell(offered("one", { alpha: 1000, beta: 200 }));
+    expect(shown()).toEqual([...EACH, PLAIN]);
   });
 
-  it("asks nothing again while nothing it was read from changed, and everything once who served a model did", async () => {
-    const { listing, told, answer, waiting } = asked();
-    listing.tell(contested("one"), SNAPSHOT);
-    await answer("unread");
-    listing.tell(contested("one"), { ...SNAPSHOT });
-    expect([waiting.length, listing.isUnsure]).toEqual([0, true]);
-
-    listing.again();
-    await answer("asked");
-    expect([listing.isUnsure, told]).toEqual([false, [["alpha:one", "beta:one"], ["alpha:one", "beta:one", "one"]]]);
+  it("holds no id of its own for a model whose id means a provider by its beginning", () => {
+    const { listing, changes } = told();
+    listing.tell([...offered("alpha:one", { alpha: 1000, beta: 200 }), ...offered("gamma:one", { alpha: 1000, beta: 200 })]);
+    expect(changes.at(-1)).toEqual(["alpha:alpha:one", "beta:alpha:one", "alpha:gamma:one", "beta:gamma:one", "gamma:one"]);
   });
 
-  it("ends at what was told last when that came while it asked", async () => {
-    const { listing, told, answer } = asked();
-    listing.tell(contested("one"), SNAPSHOT);
-    listing.tell(contested("two"), SNAPSHOT);
-    const settled = listing.settled();
+  it("keeps each id where it was as providers come and go, with what is known of it last", () => {
+    const { listing, shown } = told();
+    listing.tell(offered("one", { alpha: 1000 }));
+    listing.tell(offered("one", { alpha: 1000, beta: 200 }));
+    expect(shown()).toEqual([PLAIN, ...EACH]);
 
-    expect([await answer("asked"), await answer("asked")]).toEqual(["one", "two"]);
-    await settled;
-    expect(told.at(-1)).toEqual(["alpha:two", "beta:two", "two"]);
+    listing.tell(offered("one", { beta: 100 }));
+    expect(shown()).toEqual([["one", "one", 100], EACH[0], ["beta:one", "one (beta)", 100]]);
+
+    listing.tell([]);
+    expect(shown()).toEqual([["one", "one", 100], EACH[0], ["beta:one", "one (beta)", 100]]);
   });
 
-  it("changes no more once it was stopped, which waits for the question that runs", async () => {
-    const { listing, told, answer } = asked();
-    listing.tell(contested("one"), SNAPSHOT);
-    listing.stop();
-    let isSettled = false;
-    void listing.settled().then(() => (isSettled = true));
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(isSettled).toBe(false);
+  it("is told anew only when it changed, which a provider that goes is no reason for", () => {
+    const { listing, changes } = told();
+    for (let read = 0; read < 3; read += 1) listing.tell(offered("one", { alpha: 1000 }));
+    listing.tell([]);
+    listing.tell(offered("one", { alpha: 1000 }));
+    expect(changes).toEqual([["one"]]);
+  });
 
-    await answer("asked");
-    expect([isSettled, told]).toEqual([true, []]);
+  it("goes on from what was listed before it in the process", () => {
+    const listed = new Map<string, Entry>();
+    told(listed).listing.tell(offered("one", { alpha: 1000 }));
+    const { listing, changes } = told(listed);
+    listing.tell(offered("two", { alpha: 1000 }));
+    expect(changes).toEqual([["one", "two"]]);
   });
 });

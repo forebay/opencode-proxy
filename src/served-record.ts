@@ -16,7 +16,6 @@ export class ServedRecord {
   readonly #turns: OneAtATime<true>;
   readonly #firstRead: Promise<void>;
   #setRead: () => void = () => undefined;
-  #heard: () => void = () => undefined;
   #isRead = false;
   #isUnreadTold = false;
   #vainWaits = 0;
@@ -55,11 +54,6 @@ export class ServedRecord {
     return this.#servers;
   }
 
-  /** Calls `heard` from now on whenever the record took in what the file says. */
-  onRead(heard: () => void): void {
-    this.#heard = heard;
-  }
-
   /** Has what steps learned written and what other proxies wrote read, which nobody waits for. */
   keep(): void {
     if (this.#servers !== undefined) void this.#turns.tell(true);
@@ -83,7 +77,6 @@ export class ServedRecord {
       const { unkept, is_read } = await this.#routing.keep_servers({ argument: { servers, record_file: this.#file, now: Date.now() } });
       if (is_read === 1) {
         this.#isRead = true;
-        this.#heard();
         this.#setRead();
       }
       return unkept;

@@ -40,6 +40,8 @@ export interface Entry {
   readonly listens: string;
   /** Where the koffi the bundle resolves is recorded: its folder and the loaded module's own version. */
   readonly koffi: string;
+  /** Whether OpenCode loads its other plugins while the host starts, as beside a loader that does not have it wait. */
+  readonly isBeside: boolean;
 }
 
 /**
@@ -78,14 +80,18 @@ const requireBesideTheBundle = createRequire(${text(entry.bundle)});
 writeFileSync(${text(entry.koffi)}, JSON.stringify({ path: dirname(requireBesideTheBundle.resolve("koffi/package.json")), version: requireBesideTheBundle("koffi").version }));
 
 let started;
+async function served(context) {
+  started ??= startHost({ hostLibraryPath: ${text(entry.runtime)}, arguments: [${text(entry.language)}, ${text(entry.hostId)}, "in-process"] });
+  const host = await started;
+  const setup = host.service(${text(entry.plugin)}, ${text(entry.service)});
+  if (setup === undefined) throw new Error(${text(`${entry.plugin} registered no ${entry.service}`)});
+  return setup(context);
+}
 export default {
   id: ${text(entry.hostId)},
   async setup(context) {
-    started ??= startHost({ hostLibraryPath: ${text(entry.runtime)}, arguments: [${text(entry.language)}, ${text(entry.hostId)}, "in-process"] });
-    const host = await started;
-    const setup = host.service(${text(entry.plugin)}, ${text(entry.service)});
-    if (setup === undefined) throw new Error(${text(`${entry.plugin} registered no ${entry.service}`)});
-    return setup(context);
+    const serving = served(context);
+    return ${entry.isBeside ? "() => serving.then((unload) => unload())" : "serving"};
   },
 };
 `;

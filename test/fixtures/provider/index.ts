@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { offer, withdraw } from "../withdrawn.js";
 
 interface SettingAnswer {
@@ -251,6 +251,8 @@ export default {
     const limits = { ...(window === undefined ? {} : { has_context: 1, context: Number(window) }), ...(output === undefined ? {} : { has_output: 1, output: Number(output) }) };
     /** Its accounts, from a setting such as `one=429,two=plain`, each answering in its own mode. */
     const accounts = accountsIn(await optionalText(config, "accounts"));
+    /** The file without which it says nothing of its models, so that a test outside OpenCode has it come. */
+    const answersOnce = await optionalText(config, "answersOnce");
     let offered: readonly string[] | undefined;
     const probe: Probe = { join: () => offer(implementation), leave: () => withdraw(implementation), turn: (now) => (mode = now), offer: (models) => (offered = models), released: 0, releasedWhileReading: 0, asks: 0, handled: [], handledAccounts: [], handledModels: [], cancelled: [], handledMaxTokens: [] };
     const record = await optionalText(config, "record");
@@ -275,6 +277,7 @@ export default {
         if (mode === "models-refused") throw new Error(`${name}\u0000broke`);
         const delay = first && firstAskDelay > 0 ? firstAskDelay : modelsDelay;
         if (delay > 0) await waited(delay);
+        while (answersOnce !== undefined && !existsSync(answersOnce)) await waited(100);
         const id = first ? firstAskModel : model;
         const models = asks < emptyUntilAsk ? [] : (offered ?? [id]).map((one) => ({ id: one, name: one, ...limits }));
         return { provider: answeredName, models, has_ranking: 0, default_model: model, asked_headers: ["x-opencode-session"] };

@@ -3,7 +3,7 @@ import { messageOf } from "./error-message.js";
 import { answered, isBare, type Proxy } from "./fetch.js";
 import type { HttpRequestEvent, ModelInfo, OpencodeContext, Registration } from "./opencode.js";
 import { HEARD_EVENTS, RunningRequests } from "./running-requests.js";
-import { takesImages, withOwnIds, type Entry } from "./own-id.js";
+import { takesImages, type Entry } from "./own-id.js";
 
 /** OpenCode's own client for a host that speaks the wire `anthropic` decodes. */
 const ANTHROPIC_CLIENT = "@opencode/ai/providers/anthropic-compatible";
@@ -69,30 +69,11 @@ function modelOf(entry: Entry, providerID: string): ModelInfo {
   };
 }
 
-/** The entries, and beside them the one that `id` names, in full or by its own id, while it is listed by another. */
-function withNamed(entries: readonly Entry[], id: string | undefined): readonly Entry[] {
-  if (id === undefined || entries.some((entry) => entry.id === id)) return entries;
-  const named = entries.find(({ source }) => `${source.provider}:${source.model}` === id);
-  return named === undefined ? withOwnIds(entries, [id]) : [...entries, { ...named, id, name: `${named.stated} (${named.source.provider})` }];
-}
-
-/** Settles once the catalog can say which models have an answer, as far as a prompt would wait for that. */
-async function listedFirst({ catalog, servedRecord }: Proxy): Promise<void> {
-  await catalog.current();
-  await catalog.listed();
-  if (!catalog.isUnsure) return;
-  await servedRecord.read();
-  await catalog.listed();
-}
-
-/** Keeps the id of the model of `providerID` that OpenCode is configured for in `chosen`, and tells of another. */
-function followConfigured(context: OpencodeContext, providerID: string, chosen: { id?: string }, changed: () => void): Promise<Registration> {
+/** Has the list hold the model of `providerID` that OpenCode is configured for by the id it is configured by. */
+function followConfigured({ catalog }: Proxy, context: OpencodeContext, providerID: string): Promise<Registration> {
   return context.model.transform((editor) => {
     const configured = editor.default.get();
-    const id = configured?.providerID === providerID ? configured.modelID : undefined;
-    if (id === chosen.id) return;
-    chosen.id = id;
-    setImmediate(changed);
+    if (configured?.providerID === providerID) catalog.name(configured.modelID);
   });
 }
 
@@ -144,16 +125,15 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
   const info = { id: providerID, name: String(providerName), activation: "enabled", package: ANTHROPIC_CLIENT, settings: { baseURL, apiKey: proxy.settings.placeholderAuthorization } } as const;
   const running = new RunningRequests();
   const setup = async (context: OpencodeContext): Promise<() => Promise<Unloaded>> => {
-    await listedFirst(proxy);
+    await proxy.catalog.current();
     const unloaded = new AbortController();
-    const chosen: { id?: string } = {};
-    const relist = (): void => {
+    const reload = (): void => {
       if (unloaded.signal.aborted) return;
       context.provider.reload().catch((error: unknown) => proxy.warn(`OpenCode still lists the earlier models: ${messageOf(error)}`));
     };
-    const configured = await followConfigured(context, providerID, chosen, relist);
-    const provider = await context.provider.transform((editor) => editor.add({ info, models: withNamed(proxy.catalog.entries, chosen.id).map((entry) => modelOf(entry, providerID)) }));
-    const stopListening = proxy.catalog.onChange(relist);
+    const stopListening = proxy.catalog.onChange(() => setImmediate(reload));
+    const configured = await followConfigured(proxy, context, providerID);
+    const provider = await context.provider.transform((editor) => editor.add({ info, models: proxy.catalog.entries.map((entry) => modelOf(entry, providerID)) }));
     const requests = await context.session.hook(
       "http.request",
       async (event) => {
@@ -167,8 +147,8 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
       unloaded.abort();
       stopListening();
       await requests.dispose();
-      await provider.dispose();
       await configured.dispose();
+      await provider.dispose();
       const finished = running.settled();
       return finished === undefined ? {} : { finished };
     };

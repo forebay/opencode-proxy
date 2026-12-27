@@ -39,18 +39,7 @@ export interface Walked {
   readonly answerHere?: (listed: readonly CatalogModel[]) => Promise<void>;
 }
 
-/** What a step goes by: what is asked for, the providers as they stand, and what was done for it so far. */
-export interface Asked {
-  readonly walker: Pick<Walker, "settings" | "servedRecord">;
-  readonly request: Pick<Walked, "model" | "passThrough" | "operation">;
-  readonly snapshot: Snapshot;
-  readonly refreshed: boolean;
-  /** Whether the record of who served a model was waited for, read or not. */
-  readonly hasAwaitedServers: boolean;
-  readonly session?: SessionPlan;
-}
-
-interface Exchange extends Asked {
+interface Exchange {
   readonly walker: Walker;
   readonly request: Walked;
   readonly outlet: Outlet;
@@ -58,30 +47,33 @@ interface Exchange extends Asked {
   readonly answererTold: AnswererTold;
   snapshot: Snapshot;
   refreshed: boolean;
+  /** Whether the record of who served a model was waited for, read or not. */
   hasAwaitedServers: boolean;
   session?: SessionPlan;
   failureBody?: string;
+  /** Whether a provider was asked, so that a refusal tells of that one. */
+  hasCalled: boolean;
 }
 
 /** With what the user picks another model in OpenCode, which goes on asking for the picked one. */
 const PICK_MODEL = "/models";
 
-export function argumentOf(asked: Asked, walk?: Handle, report?: Report): StepArgument {
-  const { settings, servedRecord } = asked.walker;
+function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArgument {
+  const { settings, servedRecord } = exchange.walker;
   const { servers } = servedRecord;
   return {
-    providers: asked.snapshot.names,
+    providers: exchange.snapshot.names,
     profile: settings.profile,
-    slots: asked.snapshot.slots,
-    catalog: asked.snapshot.catalog,
-    model: asked.request.model,
-    pass_through: asked.request.passThrough ? 1 : 0,
-    operation: asked.request.operation,
-    refreshed: asked.refreshed ? 1 : 0,
+    slots: exchange.snapshot.slots,
+    catalog: exchange.snapshot.catalog,
+    model: exchange.request.model,
+    pass_through: exchange.request.passThrough ? 1 : 0,
+    operation: exchange.request.operation,
+    refreshed: exchange.refreshed ? 1 : 0,
     interface_command: settings.interfaceCommand,
     pick_model: PICK_MODEL,
-    ...(servers === undefined ? {} : { servers, servers_awaited: asked.hasAwaitedServers ? 1 : 0 }),
-    ...(asked.session === undefined ? {} : { session: asked.session }),
+    ...(servers === undefined ? {} : { servers, servers_awaited: exchange.hasAwaitedServers ? 1 : 0 }),
+    ...(exchange.session === undefined ? {} : { session: exchange.session }),
     ...(walk === undefined ? {} : { walk }),
     ...(report === undefined ? {} : { report: { now: Date.now(), ...report } }),
   };
@@ -180,6 +172,7 @@ function reportOf(report: Report | undefined, plugin: string | undefined, { acco
 async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | undefined> {
   const connector = exchange.walker.catalog.whoOffers(answer.provider!, answer.model!);
   if (typeof connector === "string") return { kind: exchange.walker.enums.routing.forebay_report_kind.FOREBAY_REPORT_UNASKED, message: connector };
+  exchange.hasCalled = true;
   const { signal } = exchange.outlet;
   const plugin = exchange.walker.catalog.pluginOf(connector);
   const token = drawnToken();
@@ -232,6 +225,12 @@ async function rateLimited(exchange: Exchange, answer: StepAnswer): Promise<void
   exchange.outlet.whole(reply.status, reply.headers, reply.body);
 }
 
+/** The refusal, which says also whose the model was when C, that knows only who is there, does not. */
+function refusalOf({ walker, request: { model }, hasCalled }: Exchange, message: string): string {
+  const provider = model === null || hasCalled ? undefined : walker.catalog.goneFrom(model);
+  return provider === undefined || message.includes(provider) ? message : `${provider} does not offer ${model} any more: ${message}`;
+}
+
 async function replied(exchange: Exchange, answer: StepAnswer): Promise<void> {
   const { outlet } = exchange;
   if (answer.reply_kind === exchange.walker.enums.routing.forebay_reply_kind.FOREBAY_REPLY_RATE_LIMITED) return rateLimited(exchange, answer);
@@ -239,7 +238,7 @@ async function replied(exchange: Exchange, answer: StepAnswer): Promise<void> {
     outlet.whole(answer.status, answer.headers, exchange.failureBody!);
     return;
   }
-  const body = await exchange.walker.anthropic.error_envelope({ argument: { reply_kind: answer.reply_kind, message: answer.message! } });
+  const body = await exchange.walker.anthropic.error_envelope({ argument: { reply_kind: answer.reply_kind, message: refusalOf(exchange, answer.message!) } });
   outlet.whole(answer.status, [...body.headers, ...answer.headers], body.bytes);
 }
 
@@ -305,7 +304,7 @@ async function nextStep(exchange: Exchange, previous: StepAnswer, report?: Repor
 export async function walk(walker: Walker, request: Walked, outlet: Outlet): Promise<void> {
   const { signal } = outlet;
   const answererTold = new AnswererTold(walker.answerers, request.model, walker.readerOf, walker.enums.routing.forebay_notice_kind);
-  const exchange: Exchange = { walker, request, outlet, relay: new Relay(walker.anthropic, walker.enums, outlet), snapshot: await firstSnapshot(walker, request), refreshed: false, hasAwaitedServers: false, answererTold };
+  const exchange: Exchange = { walker, request, outlet, relay: new Relay(walker.anthropic, walker.enums, outlet), snapshot: await firstSnapshot(walker, request), refreshed: false, hasAwaitedServers: false, hasCalled: false, answererTold };
   let answer = await stepped(exchange);
   try {
     while (answer.kind !== walker.enums.routing.forebay_step_kind.FOREBAY_STEP_DONE && !signal.aborted) {
