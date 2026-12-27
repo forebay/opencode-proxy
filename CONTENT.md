@@ -134,7 +134,7 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   request needs too, for seconds while another program holds the file; it tells the log once what went wrong,
   and a stop waits for it no longer than it is told to.
 - `src/served-record.ts`: C's record of who served each model last, handed to every step and kept by `routing.keep_servers`. Both files
-  are the same in claude-code-proxy.
+  are those of claude-code-proxy, but for `onRead`, by which the list of models follows what another OpenCode wrote.
 - `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`.
 - `src/zone.ts`: the machine's zone offset and its en-US and en-GB short names at an instant, from `Intl`; C chooses
   the name a reset is given in.
@@ -214,8 +214,16 @@ session without a provider goes without the marked thinking, which a service tha
 goes there as it came, as an `upstream` may be a service whose models sign nothing; a block of a provider's that broke off before it
 ended, unsigned, is such a one too. Thinking with a signature and no mark is another service's, so no provider gets it.
 
+**The plain id of a model that several providers offer is listed beside the full ones while a prompt for it would be answered**
+(`src/listing.ts`), since for an id it does not list OpenCode ends the prompt with `Model unavailable` and never asks the proxy: so a session
+goes on after a restart with the provider that served it. Whether it would be answered is asked of C by the very steps a prompt is walked by
+(`src/foreseen.ts`), with nobody called and nothing logged or learned, whenever the providers, the map or the record of who served a model
+changed. An id that would be refused is not listed, also when it was before the second provider answered. A `setup` waits for a
+`served.json` that was never read as a prompt does, two seconds at most. The entry has the smallest sizes of those that offer the model, as
+each of them may come to answer (`src/own-id.ts`).
+
 **The model that OpenCode is configured for is listed by the id it is configured by**, also by its full id while one provider alone
-offers it, since OpenCode takes another vendor's model for one it does not list. `setup` reads it through `model.transform`, which a
+offers it, and by its plain id though a prompt for that is refused, since OpenCode takes another vendor's model for one it does not list. `setup` reads it through `model.transform`, which a
 loader's entry has to hand on. Any other full id that an agent or a session names is the entry's to list.
 
 ## What changes while OpenCode runs

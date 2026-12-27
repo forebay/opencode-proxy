@@ -735,6 +735,44 @@ describe("a model that two providers offer", () => {
     await expectRefused(await messages(opencode, MESSAGES), `pick alpha:${MODEL} or beta:${MODEL} with /models`);
   }, RUN_BOUND);
 
+  const listed = (opencode: FakeOpencode): unknown[] => opencode.registered().models.map(({ id, name, limit }) => [id, name, limit.context, limit.output]);
+  const each = [[`alpha:${MODEL}`, `${MODEL} (alpha)`, 1_000_000, 64_000], [`beta:${MODEL}`, `${MODEL} (beta)`, 200_000, 8_000]];
+  const byItself = [MODEL, MODEL, 200_000, 8_000];
+
+  it("is listed by its own id by none of two slots that hold it at different providers, which refuse it", async () => {
+    const { opencode } = await setUp(await started([proxyInstall(mapped({ haiku: `beta/${MODEL}`, sonnet: `alpha/${MODEL}` })), ...both()]));
+
+    expect(listed(opencode)).toEqual(each);
+    await expectRefused(await messages(opencode, MESSAGES), "is in your slots at more than one provider");
+  }, RUN_BOUND);
+
+  it("stays listed by its own id once the second answers late, with the smallest sizes, and that id is answered", async () => {
+    const [alpha] = both();
+    const beta = providerInstall("beta", "plain", { context: "200000", output: "8000", firstAskDelay: "8000" });
+    const { opencode } = await setUp(await started([proxyInstall(mapped({ haiku: `beta/${MODEL}` })), alpha!, beta]));
+    expect(listed(opencode)).toEqual([[MODEL, MODEL, expect.any(Number), expect.any(Number)]]);
+
+    await expect.poll(() => listed(opencode), { timeout: 30_000 }).toEqual([...each, byItself]);
+    expect(await (await messages(opencode, MESSAGES)).text()).toContain("served by beta");
+  }, RUN_BOUND);
+
+  it("is listed by its own id no more once the second answers late and nobody was asked by that id, which is then refused", async () => {
+    const [alpha] = both();
+    const beta = providerInstall("beta", "plain", { context: "200000", output: "8000", firstAskDelay: "8000" });
+    const { opencode } = await setUp(await started([proxyInstall(), alpha!, beta]));
+    expect(listed(opencode)).toEqual([[MODEL, MODEL, expect.any(Number), expect.any(Number)]]);
+
+    await expect.poll(() => listed(opencode), { timeout: 30_000 }).toEqual(each);
+    await expectRefused(await messages(opencode, MESSAGES), `pick alpha:${MODEL} or beta:${MODEL} with /models`);
+  }, RUN_BOUND);
+
+  it("is listed by its own id too from the start while a slot holds it, which says who answers", async () => {
+    const { opencode } = await setUp(await started([proxyInstall(mapped({ haiku: `beta/${MODEL}` })), ...both()]));
+
+    expect(listed(opencode)).toEqual([...each, byItself]);
+    expect(await (await messages(opencode, MESSAGES)).text()).toContain("served by beta");
+  }, RUN_BOUND);
+
   it("is refused by its own id while one of them may still answer, naming no id OpenCode does not list", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { modelsDelay: "60000" })]);
     const { opencode } = await setUp(run);
@@ -807,9 +845,13 @@ describe("a model asked for by its own id, which another provider comes to offer
     expect(await told(opencode, {}, asking(`beta:${MODEL}`))).toBe("beta");
   }, RUN_BOUND);
 
-  it("stays with the one that served it while both run, though it is listed for each by its full id", async () => {
+  const listed = (opencode: FakeOpencode): string[] => opencode.registered().models.map(({ id }) => id);
+  const EACH = [`alpha:${MODEL}`, `beta:${MODEL}`];
+
+  it("stays with the one that served it while both run, and is listed by its own id too, for a session that goes on with it", async () => {
     const { run, opencode } = await restarted("plain", () => undefined);
 
+    expect(listed(opencode)).toEqual([...EACH, MODEL]);
     expect([await told(opencode), await told(opencode, { sessionID: "ses_two" })]).toEqual(["alpha", "alpha"]);
     expect(tokensOf(run, "beta")!.handled).toEqual([]);
   }, RUN_BOUND);
@@ -839,6 +881,34 @@ describe("a model asked for by its own id, which another provider comes to offer
     membership(again, "alpha").leave();
     return { run: again, opencode, release };
   };
+
+  it("is listed by its own id once another OpenCode over the same file was answered by one of them", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain"), providerInstall("gamma", "plain", { model: "other-model" })]);
+    const { opencode } = await setUp(run);
+    expect(await told(opencode, {}, asking("other-model"))).toBe("gamma");
+    await vi.waitFor(() => expect(servedIn(run.home)).toEqual({ "other-model": "gamma" }), { timeout: 5000 });
+    expect(listed(opencode)).toEqual([...EACH, "other-model"]);
+
+    writeFileSync(servedFileOf(run.home), JSON.stringify({ format: 1, served: { [MODEL]: { provider: "beta", at: Date.now() } } }));
+    expect(await told(opencode, {}, asking("other-model"))).toBe("gamma");
+
+    await expect.poll(() => listed(opencode), { timeout: 5000 }).toEqual([...EACH, "other-model", MODEL]);
+    expect(await told(opencode)).toBe("beta");
+  }, RUN_BOUND);
+
+  it.runIf(CAN_HOLD_A_FILE)("is listed by its own id once served.json, held when the proxy started, was read", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { model: "other-model" })]);
+    expect(await told((await setUp(run)).opencode)).toBe("alpha");
+    await vi.waitFor(() => expect(servedIn(run.home)).toEqual({ [MODEL]: "alpha" }), { timeout: 5000 });
+    setIn(run.home, "beta", { model: MODEL });
+    const release = heldAlone(servedFileOf(run.home));
+    const { opencode } = await setUp(await replaced(run)).finally(release);
+    expect(listed(opencode)).toEqual(EACH);
+
+    expect(await told(opencode, {}, asking(`beta:${MODEL}`))).toBe("beta");
+
+    await expect.poll(() => listed(opencode), { timeout: 5000 }).toEqual([...EACH, MODEL]);
+  }, RUN_BOUND);
 
   it.runIf(CAN_HOLD_A_FILE)("is sent to nobody else once served.json can be read, though it could not when the proxy started", async () => {
     const { run, opencode, release } = await startedOverAHeldFile();
@@ -1001,6 +1071,14 @@ describe("the model OpenCode is configured for", () => {
     const folder = await setUp(run, new FakeOpencode({ providerID: "forebay", modelID: `alpha:${MODEL}` }));
 
     expect(listed(folder)).toEqual([full, [`beta:${MODEL}`, `${MODEL} (beta)`, 1_000_000]]);
+  }, RUN_BOUND);
+
+  it("is listed by its own id too where two providers offer it and it is configured by that one", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", SIZES), providerInstall("beta", "plain", SIZES)]);
+
+    const folder = await setUp(run, new FakeOpencode({ providerID: "forebay", modelID: MODEL }));
+
+    expect(listed(folder)).toEqual([full, [`beta:${MODEL}`, `${MODEL} (beta)`, 1_000_000], plain]);
   }, RUN_BOUND);
 });
 

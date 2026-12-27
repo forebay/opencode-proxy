@@ -39,7 +39,18 @@ export interface Walked {
   readonly answerHere?: (listed: readonly CatalogModel[]) => Promise<void>;
 }
 
-interface Exchange {
+/** What a step goes by: what is asked for, the providers as they stand, and what was done for it so far. */
+export interface Asked {
+  readonly walker: Pick<Walker, "settings" | "servedRecord">;
+  readonly request: Pick<Walked, "model" | "passThrough" | "operation">;
+  readonly snapshot: Snapshot;
+  readonly refreshed: boolean;
+  /** Whether the record of who served a model was waited for, read or not. */
+  readonly hasAwaitedServers: boolean;
+  readonly session?: SessionPlan;
+}
+
+interface Exchange extends Asked {
   readonly walker: Walker;
   readonly request: Walked;
   readonly outlet: Outlet;
@@ -47,7 +58,6 @@ interface Exchange {
   readonly answererTold: AnswererTold;
   snapshot: Snapshot;
   refreshed: boolean;
-  /** Whether the record of who served a model was waited for, read or not. */
   hasAwaitedServers: boolean;
   session?: SessionPlan;
   failureBody?: string;
@@ -56,22 +66,22 @@ interface Exchange {
 /** With what the user picks another model in OpenCode, which goes on asking for the picked one. */
 const PICK_MODEL = "/models";
 
-function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArgument {
-  const { settings, servedRecord } = exchange.walker;
+export function argumentOf(asked: Asked, walk?: Handle, report?: Report): StepArgument {
+  const { settings, servedRecord } = asked.walker;
   const { servers } = servedRecord;
   return {
-    providers: exchange.snapshot.names,
+    providers: asked.snapshot.names,
     profile: settings.profile,
-    slots: exchange.snapshot.slots,
-    catalog: exchange.snapshot.catalog,
-    model: exchange.request.model,
-    pass_through: exchange.request.passThrough ? 1 : 0,
-    operation: exchange.request.operation,
-    refreshed: exchange.refreshed ? 1 : 0,
+    slots: asked.snapshot.slots,
+    catalog: asked.snapshot.catalog,
+    model: asked.request.model,
+    pass_through: asked.request.passThrough ? 1 : 0,
+    operation: asked.request.operation,
+    refreshed: asked.refreshed ? 1 : 0,
     interface_command: settings.interfaceCommand,
     pick_model: PICK_MODEL,
-    ...(servers === undefined ? {} : { servers, servers_awaited: exchange.hasAwaitedServers ? 1 : 0 }),
-    ...(exchange.session === undefined ? {} : { session: exchange.session }),
+    ...(servers === undefined ? {} : { servers, servers_awaited: asked.hasAwaitedServers ? 1 : 0 }),
+    ...(asked.session === undefined ? {} : { session: asked.session }),
     ...(walk === undefined ? {} : { walk }),
     ...(report === undefined ? {} : { report: { now: Date.now(), ...report } }),
   };

@@ -59,6 +59,12 @@ function providerInstall(id: string, settings: Record<string, unknown>): Install
   return { manifest, bundle: providerBundle, settings: { mode: "as-asked", name: id, model: MODEL, ...settings } };
 }
 
+/** Has the installed provider offer `model` from the next start on. */
+function offering(home: Home, id: string, model: string): void {
+  const file = home.installs.find((install) => install.id === id)!.settings_file;
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), model }));
+}
+
 /** A plugin of OpenCode's that writes the kind of every request to the proxy's provider into `file`, each on a line. */
 function requestCounterSource(file: string): string {
   return `import { appendFileSync } from "node:fs";
@@ -320,6 +326,17 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
 
     expect(run.stderr).toMatch(/the provider alpha is not running, as .*alpha has no key/);
     expect(linesOf(asked)).toEqual(["primary"]);
+  }, RUN_BOUND);
+
+  it("goes on after a restart with a session whose model another provider offers by then too, and asks the one that served it", async () => {
+    const within = await scratch({}, { upstream: NOWHERE }, [providerInstall("beta", { model: "other-model" })]);
+    expectServed(await opencode(version, within, ["run", "--title", "resumed", "-m", MODEL_REFERENCE, "say hi"]));
+
+    offering(within.home, "beta", MODEL);
+    const resumed = await opencode(version, within, ["run", "--continue", "say more"]);
+
+    expectServed(resumed);
+    expect((await opencode(version, within, ["models"])).stdout).toContain(`forebay/beta:${MODEL}`);
   }, RUN_BOUND);
 
   it("asks again by itself until a provider that has not answered yet did", async () => {
