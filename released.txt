@@ -1,6 +1,6 @@
 # What the last release holds of this repo: each program with its number, the commit it was built from, and where the
 # number stands. CI refuses a program that changed since and kept its number. The release writes the numbers and commits.
-program opencode-proxy 4.0.0 ef673e67ddcc0ce05901437d6b953d414d90cbf8 plugin.json "version":
+program opencode-proxy 4.0.2 b888d0384b74dbaf495bc6cc19bb2af4a548d366 plugin.json "version":
 
 # No program is built from these.
 without * .github
