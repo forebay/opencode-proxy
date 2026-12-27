@@ -172,11 +172,13 @@ one case `/v1/models`, a lookup and a body C cannot read go upstream too, as wit
 slash and an escape in the path name the same request.
 
 **A model that two providers offer is listed for each, as `<provider>:<model>`**, and one that a single provider offers by
-its own id. The full id always means that provider: it is refused once that one is gone, never answered by another. A prompt
-for the plain id of a model two offer goes by the user's slot that holds it, and with none it is refused, naming the ids to
-pick from; while the providers are asked for their models, such a prompt waits for the round to close, since another may
-offer the model too. The log says once when a plain id moves to another provider (`beta served ..., which alpha served
-before`).
+its own id, unless that id begins with a provider's name and a colon. The full id always means that provider: once that one
+is gone it is refused, or goes on to what the user put behind that very model in a slot, which may be another provider's. A
+prompt for the plain id of a model two offer goes by the user's slot that holds it; with none, or with two slots that hold it
+at different providers, it is refused, naming the ids to pick from. While a provider may still answer that it offers the
+model too, a plain id no slot holds waits for one round and is then refused, naming the full id that is sure; past a provider
+that failed or is silent it is served, and the log says by whom. The log says once when a plain id moves to another provider
+(`beta served ..., which alpha served before`).
 
 **The model that OpenCode is configured for is listed by the id it is configured by**, also by its full id while one provider alone
 offers it, since OpenCode takes another vendor's model for one it does not list. `setup` reads it through `model.transform`, which a
