@@ -4,6 +4,8 @@ import type { Handle, Routing } from "./services.js";
 
 /** How long a request waits for a file that was never read. */
 const READ_MILLISECONDS = 2000;
+/** After how many waits in vain no request waits any more, so that a file that never opens costs each of them nothing. */
+const VAIN_WAITS = 3;
 
 /** C's record of who served each model last, which its steps read and add to in memory, and the file it is kept in. */
 export class ServedRecord {
@@ -15,6 +17,7 @@ export class ServedRecord {
   #setRead: () => void = () => undefined;
   #isRead = false;
   #isUnreadTold = false;
+  #vainWaits = 0;
   #servers: Handle | undefined;
 
   private constructor(routing: Routing, file: string, warn: (message: string) => void, servers: Handle) {
@@ -34,13 +37,15 @@ export class ServedRecord {
   }
 
   /**
-   * Settles once the file was read, or after one more try or two seconds without that.
+   * Settles once the file was read, or after one more try or two seconds without that, and at once after three such waits.
    * @implNote A step that does not know what the file says may send a prompt to a provider the user did not choose.
    */
   async read(): Promise<void> {
     if (this.#isRead || this.#servers === undefined) return;
+    if (this.#vainWaits >= VAIN_WAITS) return this.keep();
     const isSettled = await settledWithin(Promise.race([this.#firstRead, this.#turns.tell(true)]), READ_MILLISECONDS);
     if (!isSettled) this.#told(`the file ${this.#file} was not read within ${READ_MILLISECONDS} ms, so it is not known which provider served a model before`);
+    if (!this.#isRead) this.#vainWaits++;
   }
 
   /** What a step is handed, undefined once it was released. */
@@ -55,7 +60,7 @@ export class ServedRecord {
 
   /**
    * Has the last of it kept, tried once more when that failed, for that many milliseconds at most.
-   * @implNote A call that runs on after that still uses the record, which then goes with its library.
+   * @implNote After that the record is left to its library's unload, which frees it safely only under a call that has begun to run.
    */
   async release(milliseconds: number): Promise<void> {
     const servers = this.#servers;

@@ -865,6 +865,37 @@ describe("a model asked for by its own id, which another provider comes to offer
     expect(loggedIn(run.home).match(/so it is not known which provider served a model before/g)).toHaveLength(1);
   }, RUN_BOUND);
 
+  it.runIf(process.platform === "win32")("waits for no served.json that was never read where a slot names the provider, or nobody else could have served it", async () => {
+    const run = await started([proxyInstall(mapped({ haiku: "alpha/other-model" })), providerInstall("alpha", "plain", { model: "other-model" }), providerInstall("beta", "plain")]);
+    expect(await told((await setUp(run)).opencode)).toBe("beta");
+    await vi.waitFor(() => expect(servedIn(run.home)).toEqual({ [MODEL]: "beta" }), { timeout: 5000 });
+    const release = heldAlone(servedFileOf(run.home));
+    try {
+      const { opencode } = await setUp(await replaced(run));
+      for (const [id, by] of [["other-model", "alpha"], [MODEL, "beta"], ["other-model", "alpha"]] as const) {
+        const begun = performance.now();
+        expect(await told(opencode, {}, asking(id))).toBe(by);
+        expect(performance.now() - begun).toBeLessThan(600);
+      }
+    } finally {
+      release();
+    }
+  }, RUN_BOUND);
+
+  it.runIf(process.platform === "win32")("waits for a served.json that cannot be read three times and no more, and still takes nothing from what it says", async () => {
+    const { run, opencode, release } = await startedOverAHeldFile();
+    for (let prompt = 0; prompt < 3; prompt++) expect((await told(opencode)).split(",")[0]).toBe("beta");
+    for (let prompt = 0; prompt < 3; prompt++) {
+      const begun = performance.now();
+      expect((await told(opencode)).split(",")[0]).toBe("beta");
+      expect(performance.now() - begun).toBeLessThan(600);
+    }
+    release();
+    await waited(2500);
+    await expectRefused(await messages(opencode, MESSAGES), `it served ${MODEL} last, so nothing was sent to beta, which offers it too: `);
+    expect(servedIn(run.home)).toEqual({ [MODEL]: "alpha" });
+  }, RUN_BOUND);
+
   it.runIf(process.platform === "win32")("is known after a stop too when served.json was let go only by then, and the stop takes about three seconds at most", async () => {
     const { run, opencode } = await restarted("plain", (home) => disable(home, "alpha"));
     const file = servedFileOf(run.home);

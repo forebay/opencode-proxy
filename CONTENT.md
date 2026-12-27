@@ -192,8 +192,10 @@ no more, the other one serves, which the log says once (`beta serves ..., which 
 C holds who served each model last in memory: read once at the start and again after each request, by one call at a time that no request
 waits for. So what another running OpenCode wrote counts here from the prompt after the next one at the latest, or later while another
 program holds the file; what this one learned itself counts at once. Of two choices the newer one stays in the file, whoever writes last;
-a time more than ten minutes ahead counts as unknown. **Until the file was read once a prompt has it read again and waits for that, two
-seconds at most**, and then goes on as with an empty record, which the log says once. What such a prompt chose never replaces a choice the
+a time more than ten minutes ahead counts as unknown. **Until the file was read once, a prompt whose
+provider depends on it has it read again and waits for that, two seconds at most**, which C asks for by a step of its own: more than one
+provider offers the model, or one does and another of the session is down or silent. It then goes on as with an empty record, which the log
+says once. After three such waits in vain no prompt waits any more, and the file is read beside them. What such a prompt chose never replaces a choice the
 file turns out to hold. A stop tries a write that failed last once more and waits three seconds at most for the file; what is not written
 by then is lost.
 

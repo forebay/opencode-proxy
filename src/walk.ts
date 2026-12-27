@@ -47,6 +47,8 @@ interface Exchange {
   readonly answererTold: AnswererTold;
   snapshot: Snapshot;
   refreshed: boolean;
+  /** Whether the record of who served a model was waited for, read or not. */
+  hasAwaitedServers: boolean;
   session?: SessionPlan;
   failureBody?: string;
 }
@@ -68,7 +70,7 @@ function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArg
     refreshed: exchange.refreshed ? 1 : 0,
     interface_command: settings.interfaceCommand,
     pick_model: PICK_MODEL,
-    ...(servers === undefined ? {} : { servers }),
+    ...(servers === undefined ? {} : { servers, servers_awaited: exchange.hasAwaitedServers ? 1 : 0 }),
     ...(exchange.session === undefined ? {} : { session: exchange.session }),
     ...(walk === undefined ? {} : { walk }),
     ...(report === undefined ? {} : { report: { now: Date.now(), ...report } }),
@@ -292,15 +294,20 @@ async function nextStep(exchange: Exchange, previous: StepAnswer, report?: Repor
  */
 export async function walk(walker: Walker, request: Walked, outlet: Outlet): Promise<void> {
   const { signal } = outlet;
-  await walker.servedRecord.read();
   const answererTold = new AnswererTold(walker.answerers, request.model, walker.readerOf, walker.enums.routing.forebay_notice_kind);
-  const exchange: Exchange = { walker, request, outlet, relay: new Relay(walker.anthropic, walker.enums, outlet), snapshot: await firstSnapshot(walker, request), refreshed: false, answererTold };
+  const exchange: Exchange = { walker, request, outlet, relay: new Relay(walker.anthropic, walker.enums, outlet), snapshot: await firstSnapshot(walker, request), refreshed: false, hasAwaitedServers: false, answererTold };
   let answer = await stepped(exchange);
   try {
     while (answer.kind !== walker.enums.routing.forebay_step_kind.FOREBAY_STEP_DONE && !signal.aborted) {
       if (answer.kind === walker.enums.routing.forebay_step_kind.FOREBAY_STEP_REFRESH_MODELS) {
         await walker.catalog.refreshed();
         exchange.refreshed = true;
+        answer = await nextStep(exchange, answer);
+        continue;
+      }
+      if (answer.kind === walker.enums.routing.forebay_step_kind.FOREBAY_STEP_READ_SERVERS) {
+        await walker.servedRecord.read();
+        exchange.hasAwaitedServers = true;
         answer = await nextStep(exchange, answer);
         continue;
       }
