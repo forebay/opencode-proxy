@@ -210,9 +210,14 @@ export interface CatalogReadAnswer {
   readonly entry_sources: readonly ModelSource[];
 }
 
+/**
+ * What this proxy calls of `forebay.flow.0`, in the binding's shapes. The binding copies each answer and gives it back at once, one of
+ * `keep_servers` by `release_keep_servers_answer`.
+ */
 export interface Routing {
   step(input: { argument: StepArgument }): Promise<StepAnswer>;
   limits(input: Record<string, never>): Promise<LimitsAnswer>;
+  /** Its handle's `release` is `release_servers`. */
   servers_open(input: Record<string, never>): Promise<Handle>;
   /** Waits for the disk, away from the event loop. */
   keep_servers(input: { argument: { servers: Handle; record_file: string; now: number } }): Promise<{ unkept: string | null; is_read: number }>;
