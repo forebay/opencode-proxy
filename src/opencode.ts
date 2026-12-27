@@ -43,7 +43,7 @@ export interface ModelInfo {
   readonly modelID: string;
   readonly providerID: string;
   readonly name: string;
-  /** What OpenCode picks the small model for a title by. */
+  /** What OpenCode picks the small model for a title by, and which sessions it compacts early. */
   readonly family?: string;
   readonly capabilities: { readonly tools: boolean; readonly input: readonly string[]; readonly output: readonly string[] };
   readonly compatibility: Readonly<Record<string, boolean>>;

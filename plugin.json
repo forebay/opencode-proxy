@@ -1,7 +1,7 @@
 {
   "importName": "opencode-proxy",
   "id": "opencode-proxy",
-  "version": "4.0.1",
+  "version": "4.0.2",
   "language": "typescript",
   "contracts": {
     "weivel.typescript": 1,
