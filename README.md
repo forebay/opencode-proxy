@@ -61,8 +61,9 @@ that require it, whatever the settings all loaders read enable.
 models with their context and output limits, and as its key the placeholder authorization, without which the client
 refuses to run. Each model is declared unable to take what only Anthropic's own API takes (system messages and effort in
 the middle of a conversation, a thinking block binding), since OpenCode otherwise decides that by the model's id. A
-model takes text alone, since the catalog does not say which takes images, and a Claude model names its family, by which
-OpenCode finds the small model for a title.
+model takes text alone, since the catalog does not say which takes images, and a Claude model names the family `claude`, by
+which OpenCode compacts a session with a large context early. It never names a small one such as `claude-haiku`: OpenCode
+would send the title of a session, with the user's text in it, there and not to the model the user chose.
 
 OpenCode unloads and loads every plugin after one that changed, so an unload ends no request: it takes the registrations
 back and answers `finished`, which settles once none of the requests runs any more, and until then the entry keeps the
