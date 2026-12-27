@@ -827,6 +827,57 @@ describe("a model asked for by its own id, which another provider comes to offer
     expect(meanwhile.slowest, `${before.slowest} ms before`).toBeLessThan(before.slowest + 250);
   }, RUN_BOUND);
 
+  /** The host started again while another program holds served.json, where alpha stands, by when beta offers the model too and alpha went. */
+  const startedOverAHeldFile = async (): Promise<{ run: Running; opencode: FakeOpencode; release: () => void }> => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { model: "other-model" })]);
+    expect(await told((await setUp(run)).opencode)).toBe("alpha");
+    await vi.waitFor(() => expect(servedIn(run.home)).toEqual({ [MODEL]: "alpha" }), { timeout: 5000 });
+    setIn(run.home, "beta", { model: MODEL });
+    const release = heldAlone(servedFileOf(run.home));
+    const again = await replaced(run);
+    const { opencode } = await setUp(again);
+    membership(again, "alpha").leave();
+    return { run: again, opencode, release };
+  };
+
+  it.runIf(process.platform === "win32")("is sent to nobody else once served.json can be read, though it could not when the proxy started", async () => {
+    const { run, opencode, release } = await startedOverAHeldFile();
+    await waited(2500);
+    release();
+    await waited(1500);
+
+    await expectRefused(await messages(opencode, MESSAGES), `it served ${MODEL} last, so nothing was sent to beta, which offers it too: `);
+    expect(servedIn(run.home)).toEqual({ [MODEL]: "alpha" });
+  }, RUN_BOUND);
+
+  it.runIf(process.platform === "win32")("waits two seconds for a served.json that stays held, and what it chose meanwhile takes nothing from what the file says", async () => {
+    const { run, opencode, release } = await startedOverAHeldFile();
+    await waited(3100);
+    const begun = performance.now();
+    expect((await told(opencode)).split(",")[0]).toBe("beta");
+    expect(performance.now() - begun).toBeLessThan(2800);
+    release();
+    await waited(1500);
+
+    await expectRefused(await messages(opencode, MESSAGES), `it served ${MODEL} last, so nothing was sent to beta, which offers it too: `);
+    expect(servedIn(run.home)).toEqual({ [MODEL]: "alpha" });
+    await run.host.stop();
+    expect(loggedIn(run.home).match(/so it is not known which provider served a model before/g)).toHaveLength(1);
+  }, RUN_BOUND);
+
+  it.runIf(process.platform === "win32")("is known after a stop too when served.json was let go only by then, and the stop takes about three seconds at most", async () => {
+    const { run, opencode } = await restarted("plain", (home) => disable(home, "alpha"));
+    const file = servedFileOf(run.home);
+    const release = heldAlone(file);
+    setTimeout(release, 4500);
+    expect((await told(opencode)).split(",")[0]).toBe("beta");
+    await waited(4000);
+    const begun = performance.now();
+    await run.host.stop();
+    expect(performance.now() - begun).toBeLessThan(4000);
+    expect(servedIn(run.home)).toEqual({ [MODEL]: "beta" });
+  }, RUN_BOUND);
+
   it.each(["plain", "stream"])("goes to the other one after a restart once the user switched the first off, which every session is told once before a %s answer", async (mode) => {
     const { opencode } = await restarted(mode, (home) => disable(home, "alpha"));
     opencode.parents.set("ses_child", "ses_one");

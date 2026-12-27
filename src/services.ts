@@ -213,7 +213,7 @@ export interface Routing {
   limits(input: Record<string, never>): Promise<LimitsAnswer>;
   servers_open(input: Record<string, never>): Promise<Handle>;
   /** Waits for the disk, away from the event loop. */
-  keep_servers(input: { argument: { servers: Handle; record_file: string } }): Promise<{ unkept: string | null }>;
+  keep_servers(input: { argument: { servers: Handle; record_file: string; now: number } }): Promise<{ unkept: string | null; is_read: number }>;
   pass_through(input: {
     argument: {
       upstream: unknown;

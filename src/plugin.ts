@@ -14,6 +14,8 @@ const CONNECTOR_CAPABILITY = "forebay.connector";
 
 /** The file of the plugin's own in which C keeps who served a model. */
 const SERVED_FILE = "served.json";
+/** How long a stop waits for that file. */
+const STOP_MILLISECONDS = 3000;
 
 /** The service OpenCode's in-process entry asks for: the `setup` of an OpenCode plugin. */
 const OPENCODE_PLUGIN_SERVICE = "opencode-proxy:opencode-plugin";
@@ -132,7 +134,7 @@ function proxyPlugin(): { activate(context: PluginContext): Promise<void>; deact
       stopping.unregister();
       stopping.unwatch();
       await stopping.catalog.release();
-      await stopping.servedRecord.release();
+      await stopping.servedRecord.release(STOP_MILLISECONDS);
     },
   };
 }

@@ -71,7 +71,7 @@ function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArg
     ...(servers === undefined ? {} : { servers }),
     ...(exchange.session === undefined ? {} : { session: exchange.session }),
     ...(walk === undefined ? {} : { walk }),
-    ...(report === undefined ? {} : { report }),
+    ...(report === undefined ? {} : { report: { now: Date.now(), ...report } }),
   };
 }
 

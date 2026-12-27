@@ -131,7 +131,8 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   provider that joins or leaves at once, so one that comes and goes between two requests counts too. An answer
   refused on its way into C, or by it, counts as failed, so the provider is asked again after the usual pause.
 - `src/one-at-a-time.ts`: has C keep something in a file by one call at a time, since each takes one of the few workers that every
-  request needs too, for seconds while another program holds the file; it tells the log once what went wrong.
+  request needs too, for seconds while another program holds the file; it tells the log once what went wrong,
+  and a stop waits for it no longer than it is told to.
 - `src/served-record.ts`: C's record of who served each model last, handed to every step and kept by `routing.keep_servers`. Both files
   are the same in claude-code-proxy.
 - `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`.
@@ -188,10 +189,13 @@ that failed or is silent it is served, which the log and a line before the answe
 plugin's own folder. While that provider is down or silent the prompt is refused, naming it and the one that offers the model
 too, rather than sent to somebody the user did not choose. Once the user switched it off or removed it, or it offers the model
 no more, the other one serves, which the log says once (`beta serves ..., which alpha served before`) and a line before the answer.
-C holds who served each model last in memory: read once at the start, which the first prompts wait for, and again after each request, by one
-call at a time that no request waits for. So what another running OpenCode wrote counts here from the prompt after the next one at the
-latest, or later while another program holds the file; what this one learned itself counts at once. A file that cannot be read at the start
-is an empty record, and the log says so once.
+C holds who served each model last in memory: read once at the start and again after each request, by one call at a time that no request
+waits for. So what another running OpenCode wrote counts here from the prompt after the next one at the latest, or later while another
+program holds the file; what this one learned itself counts at once. Of two choices the newer one stays in the file, whoever writes last;
+a time more than ten minutes ahead counts as unknown. **Until the file was read once a prompt has it read again and waits for that, two
+seconds at most**, and then goes on as with an empty record, which the log says once. What such a prompt chose never replaces a choice the
+file turns out to hold. A stop tries a write that failed last once more and waits three seconds at most for the file; what is not written
+by then is lost.
 
 **The line stands before the first answer of each session**, once for each model and provider, since OpenCode's plugin interface
 has no message to show a user of the desktop app: a toast belongs to a plugin of the terminal. An answer no user reads carries
