@@ -115,6 +115,21 @@ function streamed(model: string, text: string): object[] {
   ];
 }
 
+/** An answer that thinks without a signature, as of a model that signs nothing. */
+function thought(model: string, text: string): object[] {
+  const [start, , , , ...end] = streamed(model, text);
+  return [
+    start!,
+    { kind: 2, index: 0, block_kind: 5 },
+    { kind: 4, index: 0, text: "let me see" },
+    { kind: 7, index: 0 },
+    { kind: 2, index: 1, block_kind: 1 },
+    { kind: 3, index: 1, text },
+    { kind: 7, index: 1 },
+    ...end,
+  ];
+}
+
 /** A reply of ten words, whose last tells that it came whole. */
 function paced(model: string): object[] {
   const [start, block, , ...end] = streamed(model, "");
@@ -170,6 +185,11 @@ function handled(mode: string, name: string, request: { model: string; stream?: 
   }
   if (mode === "briefly-limited") return { kind: FAILURE, failure: { status: 429, headers: [{ name: "retry-after", value: "1" }], body: `{"limited":"${name}"}` } };
   if (/^\d{3}$/.test(mode)) return { kind: FAILURE, failure: { status: Number(mode), headers: [], body: `{"failed":"${name}"}` } };
+  if (mode === "thinks") {
+    const content = [{ kind: 5, text: "let me see" }, { kind: 1, text: `served by ${name}` }];
+    return { kind: RESPONSE, response: { id: "msg_test", model: request.model, stop_reason: "end_turn", content } };
+  }
+  if (mode === "thinks-in-a-stream") return stream(thought(request.model, `streamed by ${name}`), undefined);
   if (mode === "stream") return stream(streamed(request.model, `streamed by ${name}`), undefined);
   if (mode === "stream-fails-first") return stream([], `${name} broke before its first event`);
   if (mode === "hang") return stream(streamed(request.model, "first").slice(0, 3), undefined, 500);

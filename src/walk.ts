@@ -196,7 +196,7 @@ async function reported(exchange: Exchange, connector: Connector, served: Connec
   if (served.kind === enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_RESPONSE) {
     const told = dueOf(exchange.answererTold.tolds);
     const response = told === undefined ? served.response : toldIn(served.response, told, enums);
-    const body = await exchange.walker.anthropic.encode_response({ argument: { response } });
+    const body = await exchange.walker.anthropic.encode_response({ argument: { response, shares_conversation: 1 } });
     exchange.outlet.whole(body.status, body.headers, body.bytes);
     return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_RESPONSE };
   }

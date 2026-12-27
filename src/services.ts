@@ -258,13 +258,20 @@ export interface RouteAnswer {
   readonly key_headers?: readonly string[];
 }
 
+/** `shares_conversation` is 1, as a conversation here may also go upstream. */
+export interface StreamEncodeArgument {
+  readonly encoder: Handle;
+  readonly events: readonly unknown[];
+  readonly shares_conversation: number;
+}
+
 export interface Anthropic {
   route_request(input: { argument: { method: string; path: string; has_body: number } }): Promise<RouteAnswer>;
-  decode_request(input: { argument: { bytes: Uint8Array; headers: readonly Pair[] } }): Promise<DecodedRequest>;
-  encode_response(input: { argument: { response: unknown } }): Promise<Body>;
+  decode_request(input: { argument: { bytes: Uint8Array; headers: readonly Pair[]; shares_conversation: number } }): Promise<DecodedRequest>;
+  encode_response(input: { argument: { response: unknown; shares_conversation: number } }): Promise<Body>;
   stream_encoder_open(input: Record<string, never>): Promise<Handle>;
-  stream_encode(input: { argument: { encoder: Handle; events: readonly unknown[] } }): Promise<Body>;
-  stream_encode_finish(input: { argument: { encoder: Handle; events: readonly unknown[] } }): Promise<Body>;
+  stream_encode(input: { argument: StreamEncodeArgument }): Promise<Body>;
+  stream_encode_finish(input: { argument: StreamEncodeArgument }): Promise<Body>;
   error_envelope(input: { argument: { reply_kind: number; message: string } }): Promise<Body>;
   model_listing(input: { argument: { models: readonly CatalogModel[] } }): Promise<Body>;
   model_lookup(input: { argument: { models: readonly CatalogModel[]; id: string } }): Promise<Body>;

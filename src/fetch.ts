@@ -54,7 +54,7 @@ function answeredHere(proxy: Proxy, request: Request, answerHere: NonNullable<Wa
 
 /** The request as the walk takes it, one whose body C cannot read answered with the reply of C's decode. */
 async function decoded(proxy: Proxy, request: Request, body: Uint8Array, outlet: Outlet, operation: number): Promise<Walked> {
-  const answer = await proxy.anthropic.decode_request({ argument: { bytes: body, headers: pairsOf(request.headers) } });
+  const answer = await proxy.anthropic.decode_request({ argument: { bytes: body, headers: pairsOf(request.headers), shares_conversation: 1 } });
   if (answer.request === undefined) {
     return answeredHere(proxy, request, () => envelope(proxy, outlet, answer.status, answer.reply_kind, answer.message!));
   }

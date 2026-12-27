@@ -190,9 +190,15 @@ has no message to show a user of the desktop app: a toast belongs to a plugin of
 none, that is a title, a summary or a session an agent began, which `session.get` tells, so a loader's entry has to hand that on.
 OpenCode has two seconds to say so; without an answer nobody is told, which the log says.
 It is taken off what this proxy sends later, to a provider and upstream, so no model behind it reads it. A session that goes on past
-the proxy keeps the line, and the model reads it there: one whose user switches to a model of another provider of OpenCode. The conversations inside a batch are sent as they came too. A block of
-the assistant that is exactly such a line is taken off too, whoever wrote it. When this process starts again, a session may be told of the doubt
-again, not of the change.
+the proxy keeps the line, and the model reads it there: one whose user switches to a model of another provider of OpenCode. The
+conversations inside a batch are sent as they came too. A block of the assistant that is exactly such a line is taken off too, whoever wrote it. When this
+process starts again, a session may be told of the doubt again, not of the change.
+
+**A provider's thinking reaches OpenCode with a marked signature**, `forebay:` before its own, and alone where the provider signed
+nothing. The provider gets it back without the mark, and what it did not sign with an empty signature. What goes upstream in a
+session without a provider goes without the marked thinking, which a service that signs its own would refuse. Thinking without the mark
+goes there as it came, as an `upstream` may be a service whose models sign nothing; a block of a provider's that broke off before it
+ended, unsigned, is such a one too. Thinking with a signature and no mark is another service's, so no provider gets it.
 
 **The model that OpenCode is configured for is listed by the id it is configured by**, also by its full id while one provider alone
 offers it, since OpenCode takes another vendor's model for one it does not list. `setup` reads it through `model.transform`, which a

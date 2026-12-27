@@ -645,6 +645,35 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     expect(upstream.received[0]?.body).toBe(talk([said]));
   }, RUN_BOUND);
 
+  it("with no provider installed, sends upstream the thinking nobody marked, and none that a provider left", async () => {
+    const run = await started([proxyInstall()]);
+    const { opencode } = await setUp(run);
+    const own = { type: "thinking", thinking: "unsigned" };
+    const empty = { type: "thinking", thinking: "unsigned", signature: "" };
+    const ours = { type: "thinking", thinking: "a provider's", signature: "forebay:" };
+    const said = { type: "text", text: "hello" };
+    const talk = (content: unknown[]): string => JSON.stringify({ ...JSON.parse(MESSAGES), messages: [{ role: "user", content: "hi" }, { role: "assistant", content }, { role: "user", content: "go on" }] });
+
+    expect((await messages(opencode, talk([own, ours, empty, said]))).status).toBe(200);
+
+    expect(upstream.received[0]?.body).toBe(talk([own, empty, said]));
+  }, RUN_BOUND);
+
+  it("hands an answer's unsigned thinking on marked, and gives it back to the provider without the mark", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "thinks")]);
+    const { opencode } = await setUp(run);
+    const probe = run.host.service<{ lastMessages: string; turn(mode: string): void }>("alpha", "alpha:probe")!;
+
+    const { content } = (await (await messages(opencode, MESSAGES)).json()) as { content: unknown[] };
+    expect(content).toEqual([{ type: "thinking", thinking: "let me see", signature: "forebay:" }, { type: "text", text: "served by alpha" }]);
+    probe.turn("thinks-in-a-stream");
+    const next = JSON.stringify({ ...JSON.parse(MESSAGES), messages: [{ role: "user", content: "hi" }, { role: "assistant", content }, { role: "user", content: "go on" }] });
+    expect(await (await messages(opencode, next)).text()).toContain('"delta":{"type":"signature_delta","signature":"forebay:"}');
+
+    expect(JSON.parse(probe.lastMessages)[1].content[0]).toMatchObject({ kind: 5, text: "let me see", signature: "" });
+    expect(probe.lastMessages).not.toContain("forebay:");
+  }, RUN_BOUND);
+
   it.each([
     ["the whole placeholder", (placeholder: string) => placeholder],
     ["the bare key", (placeholder: string) => placeholder.replace(/^Bearer /, "")],
