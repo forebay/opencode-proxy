@@ -175,6 +175,16 @@ export class Catalog {
     return this.#offers.get(plugin)?.name ?? plugin;
   }
 
+  /** Whether the settings, as `follow` read them last, enable the plugin no more. */
+  isUnwanted(plugin: string): boolean {
+    return this.#withheld.has(plugin);
+  }
+
+  /** The id of the plugin that offers the connector, undefined while it leaves. */
+  pluginOf(connector: Connector): string | undefined {
+    return this.#options.pluginOf(connector);
+  }
+
   /**
    * The provider to ask for the model of the one that goes by `name`, or why nobody is, as the beginning of a sentence.
    * @implNote A plugin is asked only for a model it lists, also when it alone goes by the name: another of that name may not

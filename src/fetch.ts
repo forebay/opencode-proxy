@@ -1,10 +1,11 @@
+import type { Answerers } from "./answerers.js";
 import type { Catalog } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import { BodyTooLarge, bodyOf, Outlet, pairsOf } from "./outlet.js";
 import { passThrough, type Undecoded } from "./pass-through.js";
 import type { Anthropic, Body, CatalogModel, Enums, LimitsAnswer, LogLine, Pair, RouteAnswer, Routing, SessionPlan } from "./services.js";
 import type { ProxySettings } from "./settings.js";
-import { walk, type Walked } from "./walk.js";
+import { walk, type Walked, type Walker } from "./walk.js";
 
 export interface Proxy {
   readonly routing: Routing;
@@ -13,7 +14,8 @@ export interface Proxy {
   readonly settings: ProxySettings;
   readonly limits: LimitsAnswer;
   readonly catalog: Catalog;
-  readonly servedBy: Map<string, string>;
+  readonly servedFile: string;
+  readonly answerers: Answerers;
   readonly sessionPlan: () => Promise<SessionPlan>;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   /** Logs a warning of the plugin's own. */
@@ -76,7 +78,7 @@ function pathOf(request: Request): string {
   return `${url.pathname}${url.search}`;
 }
 
-async function routed(proxy: Proxy, request: Request, outlet: Outlet): Promise<void> {
+async function routed(proxy: Proxy, request: Request, outlet: Outlet, readerOf: Walker["readerOf"]): Promise<void> {
   const path = pathOf(request);
   const body = await bodyOf(request, proxy.limits.max_request_bytes);
   const route = await proxy.anthropic.route_request({ argument: { method: request.method, path, has_body: body.length > 0 ? 1 : 0 } });
@@ -85,7 +87,7 @@ async function routed(proxy: Proxy, request: Request, outlet: Outlet): Promise<v
   const through = { routing: proxy.routing, enums: proxy.enums.routing, anthropic: proxy.anthropic, upstream, placeholderAuthorization, keyHeaders: route.key_headers ?? [], writeLog: proxy.writeLog };
   const undecoded: Undecoded = { method: request.method, url: path, headers: request.headers, body };
   const estimateTokens = async (): Promise<void> => written(outlet, await proxy.anthropic.estimate_tokens({ argument: { bytes: body } }));
-  const walker = { routing: proxy.routing, anthropic: proxy.anthropic, enums: proxy.enums, settings: proxy.settings, catalog: proxy.catalog, servedBy: proxy.servedBy, sessionPlan: proxy.sessionPlan, writeLog: proxy.writeLog, passThrough: () => passThrough(through, undecoded, outlet), estimateTokens };
+  const walker = { routing: proxy.routing, anthropic: proxy.anthropic, enums: proxy.enums, settings: proxy.settings, catalog: proxy.catalog, servedFile: proxy.servedFile, answerers: proxy.answerers, readerOf, sessionPlan: proxy.sessionPlan, writeLog: proxy.writeLog, passThrough: () => passThrough(through, undecoded, outlet), estimateTokens };
   await walk(walker, walked, outlet);
 }
 
@@ -104,9 +106,9 @@ async function failed(proxy: Proxy, outlet: Outlet, error: unknown): Promise<voi
  * Answers one request OpenCode's model client sends, asking C at every turn: the route, the decode and each step.
  * @implNote No arrival is asked: the request never crossed a socket, so there is no listener for C to guard.
  */
-async function served(proxy: Proxy, request: Request, outlet: Outlet): Promise<void> {
+async function served(proxy: Proxy, request: Request, outlet: Outlet, readerOf: Walker["readerOf"]): Promise<void> {
   try {
-    await routed(proxy, request, outlet);
+    await routed(proxy, request, outlet, readerOf);
   } catch (error) {
     if (outlet.signal.aborted) return;
     const answered = error instanceof BodyTooLarge ? tooLarge(proxy, outlet) : failed(proxy, outlet, error);
@@ -118,10 +120,10 @@ async function served(proxy: Proxy, request: Request, outlet: Outlet): Promise<v
 export async function isBare(proxy: Proxy): Promise<boolean> {
   let goesUpstream = false;
   const nothing = async (): Promise<void> => undefined;
-  const { routing, anthropic, enums, settings, catalog, writeLog, servedBy, sessionPlan } = proxy;
+  const { routing, anthropic, enums, settings, catalog, writeLog, servedFile, answerers, sessionPlan } = proxy;
   const passThrough = async (): Promise<void> => void (goesUpstream = true);
   const asked = { headers: [], model: null, passThrough: false, operation: enums.routing.forebay_operation.FOREBAY_OPERATION_ANSWERED_HERE, answerHere: nothing };
-  await walk({ routing, anthropic, enums, settings, catalog, writeLog, servedBy, sessionPlan, passThrough, estimateTokens: nothing }, asked, new Outlet(new AbortController().signal));
+  await walk({ routing, anthropic, enums, settings, catalog, writeLog, servedFile, answerers, readerOf: async () => undefined, sessionPlan, passThrough, estimateTokens: nothing }, asked, new Outlet(new AbortController().signal));
   return goesUpstream;
 }
 
@@ -131,10 +133,10 @@ export interface Answer {
   readonly finished: Promise<void>;
 }
 
-/** Answers a request of OpenCode's model client in this process, ended early once `signal` aborts. */
-export function answered(proxy: Proxy, request: Request, signal: AbortSignal): Answer {
+/** Answers a request of OpenCode's model client, whose answer `readerOf` reads, in this process, ended early once `signal` aborts. */
+export function answered(proxy: Proxy, request: Request, signal: AbortSignal, readerOf: Walker["readerOf"]): Answer {
   const outlet = new Outlet(signal);
-  const finished = served(proxy, request, outlet).finally(() => {
+  const finished = served(proxy, request, outlet, readerOf).finally(() => {
     if (!outlet.headersSent) outlet.destroy();
   });
   return { response: outlet.response, finished };

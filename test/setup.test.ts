@@ -112,6 +112,12 @@ function disable(home: Home, id: string): void {
   switched(home, id, false);
 }
 
+/** Stores settings of a plugin's own, which its next start reads. */
+function setIn(home: Home, id: string, changed: Record<string, unknown>): void {
+  const file = home.installs.find((install) => install.id === id)!.settings_file;
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...changed }));
+}
+
 /** Stops the host and starts another inside the same process, as a loader's entry does. */
 async function replaced(run: Running): Promise<Running> {
   await run.host.stop();
@@ -696,6 +702,72 @@ describe("a model that two providers offer", () => {
   }, RUN_BOUND);
 });
 
+describe("a model asked for by its own id, which another provider comes to offer", () => {
+  const CHANGED = `forebay: The provider of a model changed: beta answers ${MODEL} now, which alpha answered before.`;
+  const UNSURE = `forebay: Another provider may offer this model too, as one has not said which it serves: alpha answers ${MODEL}.`;
+  const told = async (opencode: FakeOpencode, asked: Asked = {}, body = MESSAGES): Promise<string> => {
+    const text = await (await messages(opencode, body, asked)).text();
+    return [/(?:served|streamed) by (\w+)/.exec(text)?.[1] ?? text, ...(text.includes(CHANGED) ? ["changed"] : []), ...(text.includes(UNSURE) ? ["unsure"] : [])].join(", ");
+  };
+
+  /** Alpha alone offered it and answered, then the host starts again, by when beta offers it too. */
+  const restarted = async (mode: string, changeAlpha: (home: Home) => void): Promise<{ run: Running; opencode: FakeOpencode }> => {
+    const run = await started([proxyInstall(), providerInstall("alpha", mode), providerInstall("beta", mode, { model: "other-model" })]);
+    expect(await told((await setUp(run)).opencode)).toBe("alpha");
+    setIn(run.home, "beta", { model: MODEL });
+    changeAlpha(run.home);
+    const next = await replaced(run);
+    return { run: next, opencode: (await setUp(next)).opencode };
+  };
+
+  it("is sent to nobody after a restart while the one that served it has not answered", async () => {
+    const { run, opencode } = await restarted("plain", (home) => setIn(home, "alpha", { modelsDelay: "60000" }));
+
+    await expectRefused(await messages(opencode, MESSAGES), `the provider alpha has not answered yet which models it serves, and it served ${MODEL} last, so nothing was sent to beta, which offers it too: `);
+    expect(tokensOf(run, "beta")!.handled).toEqual([]);
+    expect(await told(opencode, {}, asking(`beta:${MODEL}`))).toBe("beta");
+  }, RUN_BOUND);
+
+  it.each(["plain", "stream"])("goes to the other one after a restart once the user switched the first off, which every session is told once before a %s answer", async (mode) => {
+    const { opencode } = await restarted(mode, (home) => disable(home, "alpha"));
+    opencode.parents.set("ses_child", "ses_one");
+
+    expect([await told(opencode, { sessionID: "ses_one", kind: "title" }), await told(opencode, { sessionID: "ses_child" })]).toEqual(["beta", "beta"]);
+    const answers = [await told(opencode, { sessionID: "ses_one" }), await told(opencode, { sessionID: "ses_one" }), await told(opencode, { sessionID: "ses_two" })];
+    expect(answers).toEqual(["beta, changed", "beta", "beta, changed"]);
+  }, RUN_BOUND);
+
+  it("is answered without the line, which the log says, when OpenCode cannot tell whose the session is", async () => {
+    const { run, opencode } = await restarted("plain", (home) => disable(home, "alpha"));
+    opencode.sessionsFail = true;
+
+    expect(await told(opencode)).toBe("beta");
+    opencode.sessionsFail = false;
+    expect(await told(opencode)).toBe("beta, changed");
+    await run.host.stop();
+    expect(loggedIn(run.home)).toContain("OpenCode cannot tell whose session ses_test is, so its user is told of no change of provider: no session is told");
+  }, RUN_BOUND);
+
+  it("is told once in every session to have an answer of one provider while another failed to say what it offers", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "models-refused")]);
+    const { opencode } = await setUp(run);
+
+    expect([await told(opencode), await told(opencode), await told(opencode, { sessionID: "ses_two" })]).toEqual(["alpha, unsure", "alpha", "alpha, unsure"]);
+  }, RUN_BOUND);
+
+  it("is asked for later without the line, which is no model's word", async () => {
+    const { run, opencode } = await restarted("plain", (home) => disable(home, "alpha"));
+    const { content } = (await (await messages(opencode, MESSAGES)).json()) as { content: { text: string }[] };
+    expect(content.map(({ text }) => text)).toEqual([expect.stringContaining(CHANGED), "served by beta"]);
+
+    const next = JSON.stringify({ ...JSON.parse(MESSAGES), messages: [{ role: "user", content: "hi" }, { role: "assistant", content }, { role: "user", content: "go on" }] });
+    expect(await told(opencode, {}, next)).toBe("beta");
+    const { lastMessages } = run.host.service<{ lastMessages: string }>("beta", "beta:probe")!;
+    expect(lastMessages).toContain("served by beta");
+    expect(lastMessages).not.toContain("forebay:");
+  }, RUN_BOUND);
+});
+
 describe("the model OpenCode is configured for", () => {
   const SIZES = { context: "1000000", output: "64000" };
   const listed = ({ opencode }: Folder): unknown[] => opencode.registered().models.map(({ id, name, limit }) => [id, name, limit.context]);
@@ -1181,7 +1253,7 @@ describe("what the proxy sends upstream", () => {
     expect(took).toBeLessThan(1_000);
   }, RUN_BOUND);
 
-  it("is told of in the log once another provider comes to serve an unmapped model", async () => {
+  it("stays with the provider that served it until the user switches that one off, whose going the log tells once", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain")]);
     membership(run, "beta").leave();
     const { opencode } = await setUp(run);
@@ -1189,12 +1261,14 @@ describe("what the proxy sends upstream", () => {
     const first = await (await messages(opencode, MESSAGES)).text();
     membership(run, "alpha").leave();
     membership(run, "beta").join();
+    await expectRefused(await messages(opencode, MESSAGES), `it served ${MODEL} last, so nothing was sent to beta, which offers it too: `);
+    disable(run.home, "alpha");
     const later = [await (await messages(opencode, MESSAGES)).text(), await (await messages(opencode, MESSAGES)).text()];
     await run.host.stop();
 
     expect(first).toContain("served by alpha");
     for (const answer of later) expect(answer).toContain("served by beta");
-    expect(loggedIn(run.home).split(`beta served ${MODEL}, which alpha served before`).length - 1).toBe(1);
+    expect(loggedIn(run.home).split(`beta serves ${MODEL}, which alpha served before`).length - 1).toBe(1);
   }, RUN_BOUND);
 
   it("is a listing of models, a lookup and a body the proxy cannot read from a session with no provider and nothing mapped alone", async () => {

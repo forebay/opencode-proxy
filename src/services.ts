@@ -68,6 +68,8 @@ export interface Report {
   /** The provider's account the call was served on, a failure too. */
   readonly account?: string;
   readonly accounts?: readonly ProviderAccount[];
+  /** The plugin that was called, by which the session's plan knows it while it has not told its name. */
+  readonly plugin?: string;
 }
 
 /** One plugin the session was to run, as runtime's `session` tells how it stands and routing's step reads it. */
@@ -77,6 +79,8 @@ export interface PlannedProvider {
   readonly is_awaited: number;
   readonly is_next_session: number;
   readonly is_switched_off: number;
+  /** 1 once the user's settings enable it no more, whatever became of it. */
+  readonly is_unwanted: number;
   readonly reason: string;
 }
 
@@ -102,8 +106,8 @@ export interface StepArgument {
   readonly report?: Report;
   /** A forebay_operation. */
   readonly operation: number;
-  /** The provider that last answered a request for the model in this session. */
-  readonly served_by?: string;
+  /** The file C keeps in which provider last answered each model asked for by an id of its own. */
+  readonly served_file: string;
 }
 
 export interface StepAnswer {
@@ -118,6 +122,7 @@ export interface StepAnswer {
   readonly reset_at: number;
   readonly error_type?: string;
   readonly log: readonly LogLine[];
+  readonly notices: readonly { readonly kind: number; readonly text: string }[];
   readonly walk?: Handle;
   readonly has_output?: number;
   readonly output?: bigint;
@@ -313,7 +318,7 @@ export interface Config {
 
 /** runtime's `session`, one of the plugin's scope. */
 export interface Session {
-  providers_of(input: { argument: { service: string } }): Promise<{ plugins: readonly PlannedProvider[] }>;
+  providers_of(input: { argument: { service: string } }): Promise<{ plugins: readonly Omit<PlannedProvider, "is_unwanted">[] }>;
   /** The plugins the user switched off, as the settings last said while `unread` says why they cannot be read. */
   switched_off(input: Record<string, never>): Promise<{ ids: readonly string[]; unread?: string | null }>;
   /** One of this plugin's settings as it stands, as JSON, neither member for one without a value; `unread` says why it cannot be told. */
@@ -329,6 +334,7 @@ export interface Log {
  * the names are written here: the numbers are the descriptions', which the plugin's context answers.
  */
 export const ROUTING_ENUM_NAMES = {
+  forebay_notice_kind: ["FOREBAY_NOTICE_PROVIDER_CHANGED", "FOREBAY_NOTICE_PROVIDER_UNSURE"],
   forebay_step_kind: ["FOREBAY_STEP_PASS_THROUGH", "FOREBAY_STEP_REFRESH_MODELS", "FOREBAY_STEP_CALL_PROVIDER", "FOREBAY_STEP_REPLY", "FOREBAY_STEP_END_STREAM", "FOREBAY_STEP_DONE", "FOREBAY_STEP_ESTIMATE_TOKENS", "FOREBAY_STEP_ANSWER_HERE", "FOREBAY_STEP_ASK_SESSION", "FOREBAY_STEP_LIST_ACCOUNTS", "FOREBAY_STEP_WAIT"],
   forebay_operation: ["FOREBAY_OPERATION_MESSAGE", "FOREBAY_OPERATION_COUNT_TOKENS", "FOREBAY_OPERATION_OTHER_PROMPT", "FOREBAY_OPERATION_ANSWERED_HERE"],
   forebay_report_kind: ["FOREBAY_REPORT_RESPONSE", "FOREBAY_REPORT_STREAMED", "FOREBAY_REPORT_STREAM_FAILED", "FOREBAY_REPORT_THROWN", "FOREBAY_REPORT_FAILURE", "FOREBAY_REPORT_UNASKED", "FOREBAY_REPORT_ACCOUNTS", "FOREBAY_REPORT_WAITED"],
@@ -345,7 +351,8 @@ export type RoutingEnums = RequiredEnums<typeof ROUTING_ENUM_NAMES>;
 
 export const ANTHROPIC_ENUM_NAMES = {
   forebay_anthropic_route_kind: ["FOREBAY_ANTHROPIC_ROUTE_MESSAGES", "FOREBAY_ANTHROPIC_ROUTE_MODEL_LIST", "FOREBAY_ANTHROPIC_ROUTE_MODEL_LOOKUP", "FOREBAY_ANTHROPIC_ROUTE_COUNT_TOKENS", "FOREBAY_ANTHROPIC_ROUTE_OTHER_PROMPT"],
-  forebay_ir_event_kind: ["FOREBAY_IR_EVENT_ERROR"],
+  forebay_ir_event_kind: ["FOREBAY_IR_EVENT_MESSAGE_START", "FOREBAY_IR_EVENT_CONTENT_BLOCK_START", "FOREBAY_IR_EVENT_TEXT_DELTA", "FOREBAY_IR_EVENT_CONTENT_BLOCK_STOP", "FOREBAY_IR_EVENT_ERROR"],
+  forebay_ir_block_kind: ["FOREBAY_IR_BLOCK_TEXT"],
 } as const;
 
 export type AnthropicEnums = RequiredEnums<typeof ANTHROPIC_ENUM_NAMES>;

@@ -45,6 +45,8 @@ interface Probe {
   /** The token of every `handle` call, in the order they came. */
   readonly handled: bigint[];
   readonly handledModels: string[];
+  /** The conversation the last call carried, as JSON. */
+  lastMessages?: string;
   /** The account each call was to be served on, null for one that left the pick to the provider. */
   readonly handledAccounts: (string | null)[];
   /** The `max_tokens` every `handle` call carried, null for none. */
@@ -261,6 +263,7 @@ export default {
         const { request, token } = input.argument;
         probe.handled.push(token);
         probe.handledModels.push(request.model);
+        probe.lastMessages = jsonOf(request.messages);
         probe.handledAccounts.push(input.argument.account ?? null);
         recorded(`handled ${token}`);
         probe.handledMaxTokens.push(request.has_max_tokens === 1 ? request.max_tokens ?? null : null);

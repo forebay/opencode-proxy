@@ -82,6 +82,8 @@ export interface OpencodeContext {
     transform(callback: (editor: ModelEditor) => void): Promise<Registration>;
   };
   readonly session: {
+    /** `parentID` is the session whose agent began this one, none for one of the user's own. */
+    get(input: { readonly sessionID: string }): Promise<{ readonly parentID?: string | null }>;
     hook(name: "http.request", callback: (event: HttpRequestEvent) => Promise<void>, options: { readonly providerID: string }): Promise<Registration>;
   };
   readonly event: {

@@ -177,8 +177,18 @@ is gone it is refused, or goes on to what the user put behind that very model in
 prompt for the plain id of a model two offer goes by the user's slot that holds it; with none, or with two slots that hold it
 at different providers, it is refused, naming the ids to pick from. While a provider may still answer that it offers the
 model too, a plain id no slot holds waits for one round and is then refused, saying to try again, since OpenCode takes no id it does not list; past a provider
-that failed or is silent it is served, and the log says by whom. The log says once when a plain id moves to another provider
-(`beta served ..., which alpha served before`).
+that failed or is silent it is served, which the log and a line before the answer say.
+
+**A plain id stays with the provider that served it**, also after a restart: which one that was stands in `served.json` in the
+plugin's own folder. While that provider is down or silent the prompt is refused, naming it and the one that offers the model
+too, rather than sent to somebody the user did not choose. Once the user switched it off or removed it, or it offers the model
+no more, the other one serves, which the log says once (`beta serves ..., which alpha served before`) and a line before the answer.
+
+**The line stands before the first answer of each session**, once for each model and provider, since OpenCode's plugin interface
+has no message to show a user of the desktop app: a toast belongs to a plugin of the terminal. An answer no user reads carries
+none, that is a title, a summary or a session an agent began, which `session.get` tells, so a loader's entry has to hand that on.
+It is taken off what is sent later, so no model reads it. When this process starts again, a session may be told of the doubt
+again, not of the change.
 
 **The model that OpenCode is configured for is listed by the id it is configured by**, also by its full id while one provider alone
 offers it, since OpenCode takes another vendor's model for one it does not list. `setup` reads it through `model.transform`, which a

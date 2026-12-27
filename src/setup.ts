@@ -1,6 +1,7 @@
+import type { Reader } from "./answerers.js";
 import { messageOf } from "./error-message.js";
 import { answered, isBare, type Proxy } from "./fetch.js";
-import type { ModelInfo, OpencodeContext, Registration } from "./opencode.js";
+import type { HttpRequestEvent, ModelInfo, OpencodeContext, Registration } from "./opencode.js";
 import { HEARD_EVENTS, RunningRequests } from "./running-requests.js";
 import type { Entry } from "./catalog.js";
 import type { CatalogModel } from "./services.js";
@@ -88,6 +89,21 @@ function followConfigured(context: OpencodeContext, providerID: string, chosen: 
   });
 }
 
+/**
+ * The session whose user reads the answer, none for an answer that OpenCode or an agent works on.
+ * @implNote One OpenCode cannot tell of may be an agent's, whose caller would take the line for a part of the answer.
+ */
+async function readerOf(proxy: Proxy, context: OpencodeContext, { sessionID, kind }: HttpRequestEvent): Promise<Reader | undefined> {
+  if (kind !== "primary") return undefined;
+  try {
+    const { parentID } = await context.session.get({ sessionID });
+    return parentID === undefined || parentID === null ? { id: sessionID } : undefined;
+  } catch (error) {
+    proxy.warn(`OpenCode cannot tell whose session ${sessionID} is, so its user is told of no change of provider: ${messageOf(error)}`);
+    return undefined;
+  }
+}
+
 /** Ends the requests OpenCode stopped waiting for, until `signal` aborts. */
 async function heardEndings(proxy: Proxy, context: OpencodeContext, running: RunningRequests, signal: AbortSignal): Promise<void> {
   try {
@@ -122,7 +138,7 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
       "http.request",
       async (event) => {
         if (event.response !== undefined) return;
-        event.response = await running.during(event, (signal) => answered(proxy, event.request, signal));
+        event.response = await running.during(event, (signal) => answered(proxy, event.request, signal, () => readerOf(proxy, context, event)));
       },
       { providerID },
     );

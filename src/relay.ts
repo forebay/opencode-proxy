@@ -1,6 +1,7 @@
 import { messageOf, UNKNOWN_ANSWER } from "./error-message.js";
 import type { Anthropic, Body, Enums, Handle, Connector, ConnectorEnums, ConnectorNextAnswer, Report } from "./services.js";
 import type { Outlet } from "./outlet.js";
+import type { ToldFirst } from "./told-first.js";
 
 /** One request's stream to OpenCode: the encoder C keeps one provider's stream state in, and whether a byte went out. */
 export class Relay {
@@ -20,12 +21,12 @@ export class Relay {
 
   /**
    * Reads a provider's stream to its end or its failure through an encoder of its own, answering the report for
-   * `step`, or undefined once the client went away.
+   * `step`, or undefined once the client went away; `told` is what the user reads before it.
    *
    * @implNote A stream is read by one thread at a time, so once the client went away the stream is released only
    * after the `next` still running on it has settled, and no `next` follows.
    */
-  async relayed(connector: Connector, stream: unknown, token: bigint): Promise<Report | undefined> {
+  async relayed(connector: Connector, stream: unknown, token: bigint, told: ToldFirst): Promise<Report | undefined> {
     let pending: Promise<ConnectorNextAnswer> | undefined;
     try {
       this.#encoder ??= await this.#anthropic.stream_encoder_open({});
@@ -35,7 +36,7 @@ export class Relay {
         if (next === undefined) return undefined;
         pending = undefined;
         if (next.kind === this.#enums.connector.forebay_connector_next_kind.FOREBAY_CONNECTOR_NEXT_EVENT) {
-          const body = await this.#encoded((encoder) => this.#anthropic.stream_encode({ argument: { encoder, events: [next.event] } })).catch(messageOf);
+          const body = await this.#encoded((encoder) => this.#anthropic.stream_encode({ argument: { encoder, events: told.before(next.event) } })).catch(messageOf);
           if (typeof body === "string") return this.#failed(body);
           await this.#sent(body);
         } else if (next.kind === this.#enums.connector.forebay_connector_next_kind.FOREBAY_CONNECTOR_NEXT_END) {

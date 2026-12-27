@@ -1,9 +1,11 @@
+import { AnswererTold, type Answerers, type Reader } from "./answerers.js";
 import type { Catalog, Snapshot } from "./catalog.js";
 import { messageOf, UNKNOWN_ANSWER } from "./error-message.js";
 import { Relay, released } from "./relay.js";
 import type { Anthropic, CatalogModel, Enums, Handle, LogLine, Pair, Connector, ConnectorHandleAnswer, Report, Routing, SessionPlan, StepAnswer, StepArgument } from "./services.js";
 import type { ProxySettings } from "./settings.js";
 import type { Outlet } from "./outlet.js";
+import { dueOf, ToldFirst } from "./told-first.js";
 import { zoneAt } from "./zone.js";
 
 export interface Walker {
@@ -12,8 +14,11 @@ export interface Walker {
   readonly enums: Enums;
   readonly settings: ProxySettings;
   readonly catalog: Catalog;
-  /** The provider that last answered each model asked for, which C reads to tell when it changes. */
-  readonly servedBy: Map<string, string>;
+  /** Where C keeps which provider last answered each model asked for, across the proxy's restarts. */
+  readonly servedFile: string;
+  readonly answerers: Answerers;
+  /** The conversation whose user reads the answer, undefined for an answer no user reads. */
+  readonly readerOf: () => Promise<Reader | undefined>;
   /** The providers the session was to run, as they stand at the call. */
   readonly sessionPlan: () => Promise<SessionPlan>;
   readonly writeLog: (lines: readonly LogLine[]) => void;
@@ -38,6 +43,7 @@ interface Exchange {
   readonly request: Walked;
   readonly outlet: Outlet;
   readonly relay: Relay;
+  readonly answererTold: AnswererTold;
   snapshot: Snapshot;
   refreshed: boolean;
   session?: SessionPlan;
@@ -48,8 +54,7 @@ interface Exchange {
 const PICK_MODEL = "/models";
 
 function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArgument {
-  const { settings, servedBy } = exchange.walker;
-  const before = servedBy.get(exchange.request.model ?? "");
+  const { settings, servedFile } = exchange.walker;
   return {
     providers: exchange.snapshot.names,
     profile: settings.profile,
@@ -61,7 +66,7 @@ function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArg
     refreshed: exchange.refreshed ? 1 : 0,
     interface_command: settings.interfaceCommand,
     pick_model: PICK_MODEL,
-    ...(before === undefined ? {} : { served_by: before }),
+    served_file: servedFile,
     ...(exchange.session === undefined ? {} : { session: exchange.session }),
     ...(walk === undefined ? {} : { walk }),
     ...(report === undefined ? {} : { report }),
@@ -71,13 +76,8 @@ function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArg
 async function stepped(exchange: Exchange, walk?: Handle, report?: Report): Promise<StepAnswer> {
   const answer = await exchange.walker.routing.step({ argument: argumentOf(exchange, walk, report) });
   exchange.walker.writeLog(answer.log);
+  await exchange.answererTold.stepped(answer);
   return answer;
-}
-
-/** Notes which provider answered the model asked for, once it did. */
-function noteServed(exchange: Exchange, answer: StepAnswer, report: Report): void {
-  const { FOREBAY_REPORT_RESPONSE, FOREBAY_REPORT_STREAMED } = exchange.walker.enums.routing.forebay_report_kind;
-  if (report.kind === FOREBAY_REPORT_RESPONSE || report.kind === FOREBAY_REPORT_STREAMED) exchange.walker.servedBy.set(exchange.request.model ?? "", answer.provider!);
 }
 
 /** A token no other call to the provider carries, so a consumer can end this call alone. */
@@ -153,9 +153,9 @@ async function listed({ walker }: Exchange, answer: StepAnswer): Promise<Report>
   }
 }
 
-/** The report of a call, naming the account the provider served it on. */
-function onAccount(report: Report | undefined, { account }: ConnectorHandleAnswer): Report | undefined {
-  return report === undefined || typeof account !== "string" ? report : { ...report, account };
+/** The report of a call, naming the plugin that was called and the account the provider served it on. */
+function reportOf(report: Report | undefined, plugin: string | undefined, { account }: ConnectorHandleAnswer): Report | undefined {
+  return report && { ...report, ...(plugin === undefined ? {} : { plugin }), ...(typeof account === "string" ? { account } : {}) };
 }
 
 /**
@@ -167,6 +167,7 @@ async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | 
   const connector = exchange.walker.catalog.whoOffers(answer.provider!, answer.model!);
   if (typeof connector === "string") return { kind: exchange.walker.enums.routing.forebay_report_kind.FOREBAY_REPORT_UNASKED, message: connector };
   const { signal } = exchange.outlet;
+  const plugin = exchange.walker.catalog.pluginOf(connector);
   const token = drawnToken();
   const cancel = (): void => void cancelled(connector, token);
   signal.addEventListener("abort", cancel, { once: true });
@@ -174,7 +175,7 @@ async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | 
     const pending = handled(exchange, connector, answer, token);
     if (signal.aborted) cancel();
     const served = await pending;
-    return onAccount(await reported(exchange, connector, served, token), served);
+    return reportOf(await reported(exchange, connector, served, token), plugin, served);
   } finally {
     signal.removeEventListener("abort", cancel);
   }
@@ -183,11 +184,19 @@ async function called(exchange: Exchange, answer: StepAnswer): Promise<Report | 
 /** What a provider answers for a model it listed and no longer offers. */
 const GONE = 410;
 
+/** The whole answer with the text before its first block. */
+function toldIn(response: unknown, text: string, enums: Enums): unknown {
+  const given = response as { readonly content?: readonly unknown[] };
+  return { ...given, content: [ToldFirst.block(text, enums.anthropic), ...(given.content ?? [])] };
+}
+
 /** Passes on what the provider answered and answers the report of it, or undefined once the client went away. */
 async function reported(exchange: Exchange, connector: Connector, served: ConnectorHandleAnswer, token: bigint): Promise<Report | undefined> {
   const { enums } = exchange.walker;
   if (served.kind === enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_RESPONSE) {
-    const body = await exchange.walker.anthropic.encode_response({ argument: { response: served.response } });
+    const told = dueOf(exchange.answererTold.tolds);
+    const response = told === undefined ? served.response : toldIn(served.response, told, enums);
+    const body = await exchange.walker.anthropic.encode_response({ argument: { response } });
     exchange.outlet.whole(body.status, body.headers, body.bytes);
     return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_RESPONSE };
   }
@@ -196,7 +205,7 @@ async function reported(exchange: Exchange, connector: Connector, served: Connec
     exchange.failureBody = served.failure!.body ?? "";
     return failureReport(served.failure!, enums);
   }
-  if (served.kind === enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_STREAM) return exchange.relay.relayed(connector, served.stream, token);
+  if (served.kind === enums.connector.forebay_connector_handle_kind.FOREBAY_CONNECTOR_HANDLE_STREAM) return exchange.relay.relayed(connector, served.stream, token, new ToldFirst(exchange.answererTold.tolds, enums.anthropic));
   if (served.stream !== undefined && served.stream !== null) await released(connector, served.stream);
   return { kind: enums.routing.forebay_report_kind.FOREBAY_REPORT_THROWN, message: served.message ?? UNKNOWN_ANSWER };
 }
@@ -281,7 +290,8 @@ async function nextStep(exchange: Exchange, previous: StepAnswer, report?: Repor
  */
 export async function walk(walker: Walker, request: Walked, outlet: Outlet): Promise<void> {
   const { signal } = outlet;
-  const exchange: Exchange = { walker, request, outlet, relay: new Relay(walker.anthropic, walker.enums, outlet), snapshot: await firstSnapshot(walker, request), refreshed: false };
+  const answererTold = new AnswererTold(walker.answerers, request.model, walker.readerOf, walker.enums.routing.forebay_notice_kind);
+  const exchange: Exchange = { walker, request, outlet, relay: new Relay(walker.anthropic, walker.enums, outlet), snapshot: await firstSnapshot(walker, request), refreshed: false, answererTold };
   let answer = await stepped(exchange);
   try {
     while (answer.kind !== walker.enums.routing.forebay_step_kind.FOREBAY_STEP_DONE && !signal.aborted) {
@@ -298,7 +308,6 @@ export async function walk(walker: Walker, request: Walked, outlet: Outlet): Pro
       }
       const report = await performed(exchange, answer);
       if (report === undefined || answer.walk === undefined) break;
-      noteServed(exchange, answer, report);
       if (signal.aborted) break;
       answer = await nextStep(exchange, answer, report);
     }

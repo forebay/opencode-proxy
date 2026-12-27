@@ -53,7 +53,17 @@ export class FakeOpencode implements OpencodeContext {
     reload: async (): Promise<void> => this.#rebuilt(),
   };
 
+  /** The session each session was begun by, as OpenCode tells it of one an agent began. */
+  readonly parents = new Map<string, string>();
+  /** Whether OpenCode fails to tell of a session. */
+  sessionsFail = false;
+
   readonly session = {
+    get: async ({ sessionID }: { readonly sessionID: string }): Promise<{ readonly parentID?: string }> => {
+      if (this.sessionsFail) throw new Error("no session is told");
+      const parentID = this.parents.get(sessionID);
+      return parentID === undefined ? {} : { parentID };
+    },
     hook: async (_name: "http.request", run: RequestHook, options: { readonly providerID: string }): Promise<Registration> => registeredIn(this.#hooks, { providerID: options.providerID, run }),
   };
 
