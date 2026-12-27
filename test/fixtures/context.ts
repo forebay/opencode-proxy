@@ -1,4 +1,4 @@
-import type { SessionEvent, HttpRequestEvent, ModelInfo, OpencodeContext, ProviderEditor, ProviderInfo, Registration, RequestKind } from "../../src/opencode.js";
+import type { SessionEvent, HttpRequestEvent, ModelEditor, ModelInfo, ModelReference, OpencodeContext, ProviderEditor, ProviderInfo, Registration, RequestKind } from "../../src/opencode.js";
 
 type RequestHook = (event: HttpRequestEvent) => Promise<void>;
 
@@ -22,7 +22,27 @@ export class FakeOpencode implements OpencodeContext {
   readonly #transforms = new Set<(editor: ProviderEditor) => void>();
   readonly #hooks = new Set<{ readonly providerID: string; readonly run: RequestHook }>();
   readonly #listeners = new Set<(event: SessionEvent) => void>();
+  readonly #modelTransforms = new Set<(editor: ModelEditor) => void>();
   #registry: readonly Registered[] = [];
+  #configured: ModelReference | undefined;
+
+  constructor(configured?: ModelReference) {
+    this.#configured = configured;
+  }
+
+  /** Has the user configure another model, or none, which OpenCode notices while it runs. */
+  configure(configured: ModelReference | undefined): void {
+    this.#configured = configured;
+    this.#rebuilt();
+  }
+
+  readonly model = {
+    transform: async (callback: (editor: ModelEditor) => void): Promise<Registration> => {
+      const { dispose } = registeredIn(this.#modelTransforms, callback);
+      this.#rebuilt();
+      return { dispose: async () => dispose().then(() => this.#rebuilt()) };
+    },
+  };
 
   readonly provider = {
     transform: async (callback: (editor: ProviderEditor) => void): Promise<Registration> => {
@@ -43,7 +63,7 @@ export class FakeOpencode implements OpencodeContext {
 
   /** How many transforms, hooks and event subscriptions stand. */
   get registrations(): number {
-    return this.#transforms.size + this.#hooks.size + this.#listeners.size;
+    return this.#transforms.size + this.#modelTransforms.size + this.#hooks.size + this.#listeners.size;
   }
 
   /** The one provider the transforms added, as OpenCode's registry holds it since it last rebuilt. */
@@ -72,6 +92,7 @@ export class FakeOpencode implements OpencodeContext {
     const added: Registered[] = [];
     for (const transform of this.#transforms) transform({ add: (source) => added.push(source) });
     this.#registry = added;
+    for (const transform of this.#modelTransforms) transform({ default: { get: () => this.#configured } });
   }
 
   async *#events(types: readonly SessionEvent["type"][], signal: AbortSignal): AsyncGenerator<SessionEvent> {

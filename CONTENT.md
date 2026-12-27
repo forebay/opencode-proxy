@@ -171,9 +171,16 @@ body and every other write; a map that cannot be read makes all of them a 503 sa
 one case `/v1/models`, a lookup and a body C cannot read go upstream too, as without the proxy. A doubled or trailing
 slash and an escape in the path name the same request.
 
-Of two providers that offer a model the user mapped to neither, the first in order serves it, but until it has answered
-which models it serves the other does. The log says once when a model moves (`beta served ..., which alpha served
-before`); a slot in the model map keeps it at one.
+**A model that two providers offer is listed for each, as `<provider>:<model>`**, and one that a single provider offers by
+its own id. The full id always means that provider: it is refused once that one is gone, never answered by another. A prompt
+for the plain id of a model two offer goes by the user's slot that holds it, and with none it is refused, naming the ids to
+pick from; while the providers are asked for their models, such a prompt waits for the round to close, since another may
+offer the model too. The log says once when a plain id moves to another provider (`beta served ..., which alpha served
+before`).
+
+**The model that OpenCode is configured for is listed by the id it is configured by**, also by its full id while one provider alone
+offers it, since OpenCode takes another vendor's model for one it does not list. `setup` reads it through `model.transform`, which a
+loader's entry has to hand on. Any other full id that an agent or a session names is the entry's to list.
 
 ## What changes while OpenCode runs
 

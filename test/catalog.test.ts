@@ -20,7 +20,7 @@ function heldRouting(pending: Pending[], handleReleases: { count: number }): Rou
   return {
     catalog_open: async () => ({ catalog: { release: () => (handleReleases.count += 1) }, timers: [] }),
     catalog_event: () => new Promise<CatalogEventAnswer>((resolve) => pending.push({ resolve })),
-    catalog_read: async () => ({ implementations: [], providers: [], slots: [], entries: [], served_entries: [] }),
+    catalog_read: async () => ({ implementations: [], providers: [], slots: [], entries: [], served_entries: [], entry_sources: [] }),
   } as unknown as Routing;
 }
 
@@ -61,7 +61,7 @@ function keepingRouting(answers: CatalogEventAnswer[]): Routing {
       if (answer === undefined) throw new Error("no event is taken");
       return answer;
     },
-    catalog_read: async () => ({ implementations: ["implementation-1"], providers: [{ provider: "alpha" }], slots: [], entries: [], served_entries: [] }),
+    catalog_read: async () => ({ implementations: ["implementation-1"], providers: [{ provider: "alpha" }], slots: [], entries: [], served_entries: [], entry_sources: [] }),
   } as unknown as Routing;
 }
 
@@ -207,7 +207,7 @@ describe("the catalog's listeners", () => {
   it("hear a change no request waited for, once, and nothing after they stopped", async () => {
     const pending: Pending[] = [];
     const entries: CatalogModel[] = [];
-    const routing: Routing = { ...heldRouting(pending, { count: 0 }), catalog_read: async () => ({ implementations: [], providers: [], slots: [], entries: [...entries], served_entries: [...entries] }) };
+    const routing: Routing = { ...heldRouting(pending, { count: 0 }), catalog_read: async () => ({ implementations: [], providers: [], slots: [], entries: [...entries], served_entries: [...entries], entry_sources: entries.map(({ id }) => ({ provider: "alpha", model: id })) }) };
     const provider = { models: async () => ({ provider: "alpha" }) } as unknown as Connector;
     const catalog = await Catalog.opened({ providers: () => [provider], pluginOf: () => "alpha", routing, enums: ENUMS, profile: {} as RoutingProfile, settings: {}, modelMap: NOTHING_MAPPED, switchedOff: NOTHING_SWITCHED_OFF, writeLog: () => undefined, now: () => 0 });
     const heard: string[][] = [];

@@ -178,6 +178,12 @@ export interface CatalogEventAnswer {
   readonly log: readonly LogLine[];
 }
 
+/** A model by its provider's name and the id that provider gives it, which an entry's id is only while no other offers it. */
+export interface ModelSource {
+  readonly provider: string;
+  readonly model: string;
+}
+
 export interface CatalogReadAnswer {
   readonly implementations: readonly string[];
   readonly providers: readonly CatalogProvider[];
@@ -185,6 +191,8 @@ export interface CatalogReadAnswer {
   readonly entries: readonly CatalogModel[];
   /** The entries in that order, each with the smallest limits of what the model map sends it to. */
   readonly served_entries: readonly CatalogModel[];
+  /** Whose model each entry is, in that order. */
+  readonly entry_sources: readonly ModelSource[];
 }
 
 export interface Routing {

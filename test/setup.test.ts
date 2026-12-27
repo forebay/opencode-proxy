@@ -138,10 +138,9 @@ interface Folder {
 }
 
 /** The proxy set up in one project folder of an OpenCode, as its entry does it. */
-async function setUp(run: Running): Promise<Folder> {
+async function setUp(run: Running, opencode = new FakeOpencode()): Promise<Folder> {
   const setup = run.host.service<OpencodePlugin>("opencode-proxy", SERVICE);
   if (setup === undefined) throw new Error(`opencode-proxy registered no ${SERVICE}`);
-  const opencode = new FakeOpencode();
   const unload = await setup(opencode);
   return { opencode, unload };
 }
@@ -384,7 +383,7 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
   }, RUN_BOUND);
 
   it("ends a stream that fails after bytes went out with an Anthropic error event", async () => {
-    const run = await started([proxyInstall(), providerInstall("alpha", "stream-fails"), providerInstall("beta", "plain")]);
+    const run = await started([proxyInstall(chainOfBoth()), providerInstall("alpha", "stream-fails"), providerInstall("beta", "plain")]);
     const { opencode } = await setUp(run);
 
     const answer = await messages(opencode, STREAMED_MESSAGES);
@@ -670,6 +669,66 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     } finally {
       await compressing.close();
     }
+  }, RUN_BOUND);
+});
+
+describe("a model that two providers offer", () => {
+  const both = (): Install[] => [providerInstall("alpha", "plain", { context: "1000000", output: "64000" }), providerInstall("beta", "plain", { context: "200000", output: "8000" })];
+
+  it("is listed for each with that one's own sizes and family, and answered by the one whose id was picked", async () => {
+    const run = await started([proxyInstall(), ...both()]);
+    const { opencode } = await setUp(run);
+
+    expect(opencode.registered().models.map(({ id, name, family, limit }) => ({ id, name, family, limit }))).toEqual([
+      { id: `alpha:${MODEL}`, name: `${MODEL} (alpha)`, family: "claude-sonnet", limit: { context: 1_000_000, output: 64_000 } },
+      { id: `beta:${MODEL}`, name: `${MODEL} (beta)`, family: "claude-sonnet", limit: { context: 200_000, output: 8_000 } },
+    ]);
+    for (const provider of ["beta", "alpha"]) expect(await (await messages(opencode, asking(`${provider}:${MODEL}`))).text()).toContain(`served by ${provider}`);
+    await expectRefused(await messages(opencode, MESSAGES), `pick alpha:${MODEL} or beta:${MODEL} with /models`);
+  }, RUN_BOUND);
+});
+
+describe("the model OpenCode is configured for", () => {
+  const SIZES = { context: "1000000", output: "64000" };
+  const listed = ({ opencode }: Folder): unknown[] => opencode.registered().models.map(({ id, name, limit }) => [id, name, limit.context]);
+  const plain = [MODEL, MODEL, 1_000_000];
+  const full = [`alpha:${MODEL}`, `${MODEL} (alpha)`, 1_000_000];
+
+  it("is listed by the id it is configured by while a provider alone offers it, and answered by that one", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", SIZES)]);
+
+    const folder = await setUp(run, new FakeOpencode({ providerID: "forebay", modelID: `alpha:${MODEL}` }));
+
+    expect(listed(folder)).toEqual([plain, full]);
+    expect(await (await messages(folder.opencode, asking(`alpha:${MODEL}`))).text()).toContain("served by alpha");
+  }, RUN_BOUND);
+
+  it("is listed once it is configured while OpenCode runs, and no longer once another is", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", SIZES)]);
+    const folder = await setUp(run);
+    expect(listed(folder)).toEqual([plain]);
+
+    folder.opencode.configure({ providerID: "forebay", modelID: `alpha:${MODEL}` });
+    await expect.poll(() => listed(folder)).toEqual([plain, full]);
+    folder.opencode.configure({ providerID: "forebay", modelID: MODEL });
+    await expect.poll(() => listed(folder)).toEqual([plain]);
+  }, RUN_BOUND);
+
+  it.each([
+    ["another provider's", { providerID: "own", modelID: `alpha:${MODEL}` }],
+    ["one nobody offers", { providerID: "forebay", modelID: `gone:${MODEL}` }],
+  ])("adds nothing to the list when it is %s", async (_whose, configured) => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", SIZES)]);
+
+    expect(listed(await setUp(run, new FakeOpencode(configured)))).toEqual([plain]);
+  }, RUN_BOUND);
+
+  it("is listed once where two providers offer it", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", SIZES), providerInstall("beta", "plain", SIZES)]);
+
+    const folder = await setUp(run, new FakeOpencode({ providerID: "forebay", modelID: `alpha:${MODEL}` }));
+
+    expect(listed(folder)).toEqual([full, [`beta:${MODEL}`, `${MODEL} (beta)`, 1_000_000]]);
   }, RUN_BOUND);
 });
 
@@ -1100,26 +1159,28 @@ describe("what the proxy sends upstream", () => {
     expect(upstream.received).toHaveLength(0);
   }, RUN_BOUND);
 
-  it("is no reason to wait for a provider that has not answered when another serves the model", async () => {
+  it("is no reason to wait for a provider that has not answered when the id names another", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { model: "other-model", modelsDelay: "1500" })]);
     const { opencode } = await setUp(run);
     membership(run, "beta").leave();
     membership(run, "beta").join();
 
     const begun = Date.now();
-    const served = await messages(opencode, MESSAGES);
+    const served = await messages(opencode, asking(`alpha:${MODEL}`));
     const took = Date.now() - begun;
 
     expect(await served.text()).toContain("served by alpha");
     expect(took).toBeLessThan(1_000);
   }, RUN_BOUND);
 
-  it("is told of in the log once another of two providers of one unmapped model serves it", async () => {
+  it("is told of in the log once another provider comes to serve an unmapped model", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain")]);
+    membership(run, "beta").leave();
     const { opencode } = await setUp(run);
 
     const first = await (await messages(opencode, MESSAGES)).text();
     membership(run, "alpha").leave();
+    membership(run, "beta").join();
     const later = [await (await messages(opencode, MESSAGES)).text(), await (await messages(opencode, MESSAGES)).text()];
     await run.host.stop();
 

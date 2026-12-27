@@ -1,6 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { messageOf } from "./error-message.js";
-import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogReadAnswer, CatalogTimer, Handle, LogLine, Connector, Routing, RoutingEnums, RoutingProfile, Slot, Pair } from "./services.js";
+import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogReadAnswer, CatalogTimer, Handle, LogLine, Connector, ModelSource, Routing, RoutingEnums, RoutingProfile, Slot, Pair } from "./services.js";
+
+/** A model as OpenCode lists it, and whose it is. */
+export interface Entry extends CatalogModel {
+  readonly source: ModelSource;
+}
 
 /** What routing reads of the providers as the catalog stands. */
 export interface Snapshot {
@@ -52,20 +57,18 @@ function timerKey(kind: number, round: number): string {
   return `${kind}:${round}`;
 }
 
-/** Each model as the first provider that offers it stated it, by its id, as C's entries take the first. */
-function statedModels(providers: readonly CatalogProvider[]): Map<string, CatalogModel> {
-  const stated = new Map<string, CatalogModel>();
-  for (const model of providers.flatMap(({ models }) => models ?? [])) if (!stated.has(model.id)) stated.set(model.id, model);
-  return stated;
+/** The model as its provider stated it: of two plugins that go by the name, the first that offers it, as C's entries take it. */
+function statedModel(providers: readonly CatalogProvider[], source: ModelSource): CatalogModel | undefined {
+  const named = providers.filter(({ provider }) => provider === source.provider);
+  return named.flatMap(({ models }) => models ?? []).find(({ id }) => id === source.model);
 }
 
 /** C's entries as a listing tells them, a size its provider did not state left out, since C fills in the settings'. */
-function listedModels(entries: readonly CatalogModel[], stated: ReadonlyMap<string, CatalogModel>): CatalogModel[] {
-  return entries.map((entry) => ({
-    ...entry,
-    has_context: Number(stated.get(entry.id)?.context) > 0 ? 1 : 0,
-    has_output: stated.get(entry.id)?.has_output === 1 ? 1 : 0,
-  }));
+function listedModels({ entries, entry_sources, providers }: CatalogReadAnswer): CatalogModel[] {
+  return entries.map((entry, index) => {
+    const stated = statedModel(providers, entry_sources[index]!);
+    return { ...entry, has_context: Number(stated?.context) > 0 ? 1 : 0, has_output: stated?.has_output === 1 ? 1 : 0 };
+  });
 }
 
 /**
@@ -88,7 +91,7 @@ export class Catalog {
   #takenReading = 0;
   readonly #readings = new Set<Promise<void>>();
   #looking: NodeJS.Timeout | undefined;
-  #entries: readonly CatalogModel[] = [];
+  #entries: readonly Entry[] = [];
   #byName = new Map<string, Connector>();
   readonly #askedHeaders = new WeakMap<Connector, ReadonlySet<string>>();
   #named = 0;
@@ -163,7 +166,7 @@ export class Catalog {
    * The models as they were last read, each with the smallest sizes of what the map sends it to, the settings' standing in for
    * those no provider stated.
    */
-  get entries(): readonly CatalogModel[] {
+  get entries(): readonly Entry[] {
     return this.#entries;
   }
 
@@ -268,13 +271,13 @@ export class Catalog {
       const { provider: name, models } = read.providers[index]!;
       if (plugin !== undefined) this.#offers.set(plugin, { name, models: new Set((models ?? []).map(({ id }) => id)) });
     });
-    const listed = listedModels(read.entries, statedModels(read.providers));
+    const listed = listedModels(read);
     this.#warnOfAssumedWindows(read, listed);
-    this.#keep(read.served_entries);
+    this.#keep(read.served_entries.map((entry, index) => ({ ...entry, source: read.entry_sources[index]! })));
     return { names: read.providers.map(({ provider }) => provider), catalog: read.providers, slots: read.slots, listed };
   }
 
-  #keep(entries: readonly CatalogModel[]): void {
+  #keep(entries: readonly Entry[]): void {
     if (isDeepStrictEqual(entries, this.#entries)) return;
     this.#entries = entries;
     for (const listener of this.#listeners) listener();

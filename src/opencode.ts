@@ -56,6 +56,16 @@ export interface ModelInfo {
   readonly limit: { readonly context: number; readonly output: number };
 }
 
+/** A model as OpenCode's configuration names it, what stands before the first slash being its provider. */
+export interface ModelReference {
+  readonly providerID: string;
+  readonly modelID: string;
+}
+
+export interface ModelEditor {
+  readonly default: { get(): ModelReference | undefined };
+}
+
 export interface ProviderEditor {
   add(source: { readonly info: ProviderInfo; readonly models: readonly ModelInfo[] }): void;
 }
@@ -66,6 +76,10 @@ export interface OpencodeContext {
     /** `callback` is synchronous and called again whenever OpenCode rebuilds its registry. */
     transform(callback: (editor: ProviderEditor) => void): Promise<Registration>;
     reload(): Promise<void>;
+  };
+  readonly model: {
+    /** `callback` is synchronous and called whenever OpenCode rebuilds its models, also when the user configures another. */
+    transform(callback: (editor: ModelEditor) => void): Promise<Registration>;
   };
   readonly session: {
     hook(name: "http.request", callback: (event: HttpRequestEvent) => Promise<void>, options: { readonly providerID: string }): Promise<Registration>;

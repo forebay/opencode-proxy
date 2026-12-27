@@ -1,7 +1,8 @@
 import { messageOf } from "./error-message.js";
 import { answered, isBare, type Proxy } from "./fetch.js";
-import type { ModelInfo, OpencodeContext } from "./opencode.js";
+import type { ModelInfo, OpencodeContext, Registration } from "./opencode.js";
 import { HEARD_EVENTS, RunningRequests } from "./running-requests.js";
+import type { Entry } from "./catalog.js";
 import type { CatalogModel } from "./services.js";
 
 /** OpenCode's own client for a host that speaks the wire `anthropic` decodes. */
@@ -50,8 +51,8 @@ function takesImages({ has_takes, takes }: CatalogModel): boolean {
   return has_takes === 1 && (takes ?? []).includes("image");
 }
 
-function modelOf(entry: CatalogModel, providerID: string): ModelInfo {
-  const family = familyOf(entry.id);
+function modelOf(entry: Entry, providerID: string): ModelInfo {
+  const family = familyOf(entry.source.model);
   return {
     id: entry.id,
     modelID: entry.id,
@@ -67,6 +68,24 @@ function modelOf(entry: CatalogModel, providerID: string): ModelInfo {
     enabled: true,
     limit: { context: entry.has_context === 1 ? entry.context! : 0, output: entry.has_output === 1 ? entry.output! : 0 },
   };
+}
+
+/** The entries, and beside them the one that `id` names in full while it is listed by its provider's own id for it. */
+function withNamedInFull(entries: readonly Entry[], id: string | undefined): readonly Entry[] {
+  const named = entries.find(({ source }) => `${source.provider}:${source.model}` === id);
+  if (named === undefined || entries.some((entry) => entry.id === id)) return entries;
+  return [...entries, { ...named, id: id!, name: `${named.name} (${named.source.provider})` }];
+}
+
+/** Keeps the id of the model of `providerID` that OpenCode is configured for in `chosen`, and tells of another. */
+function followConfigured(context: OpencodeContext, providerID: string, chosen: { id?: string }, changed: () => void): Promise<Registration> {
+  return context.model.transform((editor) => {
+    const configured = editor.default.get();
+    const id = configured?.providerID === providerID ? configured.modelID : undefined;
+    if (id === chosen.id) return;
+    chosen.id = id;
+    setImmediate(changed);
+  });
 }
 
 /** Ends the requests OpenCode stopped waiting for, until `signal` aborts. */
@@ -91,10 +110,14 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
   const setup = async (context: OpencodeContext): Promise<() => Promise<Unloaded>> => {
     await proxy.catalog.current();
     const unloaded = new AbortController();
-    const provider = await context.provider.transform((editor) => editor.add({ info, models: proxy.catalog.entries.map((entry) => modelOf(entry, providerID)) }));
-    const stopListening = proxy.catalog.onChange(() => {
+    const chosen: { id?: string } = {};
+    const relist = (): void => {
+      if (unloaded.signal.aborted) return;
       context.provider.reload().catch((error: unknown) => proxy.warn(`OpenCode still lists the earlier models: ${messageOf(error)}`));
-    });
+    };
+    const configured = await followConfigured(context, providerID, chosen, relist);
+    const provider = await context.provider.transform((editor) => editor.add({ info, models: withNamedInFull(proxy.catalog.entries, chosen.id).map((entry) => modelOf(entry, providerID)) }));
+    const stopListening = proxy.catalog.onChange(relist);
     const requests = await context.session.hook(
       "http.request",
       async (event) => {
@@ -109,6 +132,7 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
       stopListening();
       await requests.dispose();
       await provider.dispose();
+      await configured.dispose();
       const finished = running.settled();
       return finished === undefined ? {} : { finished };
     };
