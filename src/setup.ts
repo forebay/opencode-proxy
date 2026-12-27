@@ -36,10 +36,14 @@ export interface OpencodePlugin {
   settled(): Promise<void> | undefined;
 }
 
-/** The family an Anthropic model id names, which OpenCode finds the small model for a title by. */
+/**
+ * The family of a Claude model, by which OpenCode compacts a session with a large context early.
+ *
+ * @implNote Never `claude-haiku`: OpenCode sends a session's title, with the user's text in it, to a model of that family
+ * in place of the one the user chose.
+ */
 function familyOf(id: string): string | undefined {
-  const tier = /^claude-(?:.+-)?(fable|opus|sonnet|haiku)(?:-|$)/.exec(id)?.[1];
-  return tier === undefined ? undefined : `claude-${tier}`;
+  return id.startsWith("claude-") ? "claude" : undefined;
 }
 
 function takesImages({ has_takes, takes }: CatalogModel): boolean {

@@ -285,10 +285,10 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
   }, RUN_BOUND);
 
   it.each([
-    ["claude-haiku-4-5", "claude-haiku"],
-    ["claude-3-5-sonnet-latest", "claude-sonnet"],
+    ["claude-haiku-4-5", "claude"],
+    ["claude-3-5-sonnet-latest", "claude"],
     ["gpt-opus", undefined],
-  ])("declares %s to be of the family %s, and to take text alone, since no catalog says it takes images", async (model, family) => {
+  ])("declares %s to be of the family %s, never of a small one that would get the titles, and to take text alone, since no catalog says it takes images", async (model, family) => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain", { model })]);
 
     const { opencode } = await setUp(run);
