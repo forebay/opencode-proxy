@@ -176,7 +176,7 @@ its own id, unless that id begins with a provider's name and a colon. The full i
 is gone it is refused, or goes on to what the user put behind that very model in a slot, which may be another provider's. A
 prompt for the plain id of a model two offer goes by the user's slot that holds it; with none, or with two slots that hold it
 at different providers, it is refused, naming the ids to pick from. While a provider may still answer that it offers the
-model too, a plain id no slot holds waits for one round and is then refused, naming the full id that is sure; past a provider
+model too, a plain id no slot holds waits for one round and is then refused, saying to try again, since OpenCode takes no id it does not list; past a provider
 that failed or is silent it is served, and the log says by whom. The log says once when a plain id moves to another provider
 (`beta served ..., which alpha served before`).
 

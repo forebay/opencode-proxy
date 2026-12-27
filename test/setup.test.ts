@@ -686,6 +686,14 @@ describe("a model that two providers offer", () => {
     for (const provider of ["beta", "alpha"]) expect(await (await messages(opencode, asking(`${provider}:${MODEL}`))).text()).toContain(`served by ${provider}`);
     await expectRefused(await messages(opencode, MESSAGES), `pick alpha:${MODEL} or beta:${MODEL} with /models`);
   }, RUN_BOUND);
+
+  it("is refused by its own id while one of them may still answer, naming no id OpenCode does not list", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { modelsDelay: "60000" })]);
+    const { opencode } = await setUp(run);
+
+    await expectRefused(await messages(opencode, MESSAGES), "as one has not answered yet which models it serves: try again shortly");
+    expect((await posted(opencode, "/messages/count_tokens", MESSAGES)).status).toBe(200);
+  }, RUN_BOUND);
 });
 
 describe("the model OpenCode is configured for", () => {
