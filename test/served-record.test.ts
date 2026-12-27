@@ -68,7 +68,7 @@ describe("the record of who served a model", () => {
     expect(warned).toEqual([HELD.unkept]);
   });
 
-  it("is waited for by three requests in vain, and then read while they go on", async () => {
+  it("is waited for by three requests in vain, and for a tenth of a second by each after them", async () => {
     const { record, counts, next } = await recordOver();
     await next(HELD);
     for (let request = 0; request < 3; request++) {
@@ -79,9 +79,14 @@ describe("the record of who served a model", () => {
       expect(waiting()).toBe(true);
     }
     const fourth = watched(record.read());
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(fourth()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     expect(fourth()).toBe(true);
-    expect(counts.calls).toBe(5);
+    const fifth = watched(record.read());
+    await next(READ);
+    expect(fifth()).toBe(true);
+    expect(counts.calls).toBe(6);
   });
 
   it("lets a request go as soon as the reading that ran before it came through", async () => {

@@ -4,8 +4,9 @@ import type { Handle, Routing } from "./services.js";
 
 /** How long a request waits for a file that was never read. */
 const READ_MILLISECONDS = 2000;
-/** After how many waits in vain no request waits any more, so that a file that never opens costs each of them nothing. */
+/** After how many waits in vain a request waits for a file that opened since alone, so that one that never opens costs it little. */
 const VAIN_WAITS = 3;
+const REOPENED_MILLISECONDS = 100;
 
 /** C's record of who served each model last, which its steps read and add to in memory, and the file it is kept in. */
 export class ServedRecord {
@@ -37,14 +38,14 @@ export class ServedRecord {
   }
 
   /**
-   * Settles once the file was read, or after one more try or two seconds without that, and at once after three such waits.
+   * Settles once the file was read, or after one more try or two seconds without that; after three such waits within a tenth of a second.
    * @implNote A step that does not know what the file says may send a prompt to a provider the user did not choose.
    */
   async read(): Promise<void> {
     if (this.#isRead || this.#servers === undefined) return;
-    if (this.#vainWaits >= VAIN_WAITS) return this.keep();
-    const isSettled = await settledWithin(Promise.race([this.#firstRead, this.#turns.tell(true)]), READ_MILLISECONDS);
-    if (!isSettled) this.#told(`the file ${this.#file} was not read within ${READ_MILLISECONDS} ms, so it is not known which provider served a model before`);
+    const bound = this.#vainWaits < VAIN_WAITS ? READ_MILLISECONDS : REOPENED_MILLISECONDS;
+    const isSettled = await settledWithin(Promise.race([this.#firstRead, this.#turns.tell(true)]), bound);
+    if (!isSettled) this.#told(`the file ${this.#file} was not read within ${bound} ms, so it is not known which provider served a model before`);
     if (!this.#isRead) this.#vainWaits++;
   }
 

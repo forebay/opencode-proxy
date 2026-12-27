@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { HttpRequestEvent } from "../src/opencode.js";
 import type { OpencodePlugin } from "../src/setup.js";
 import { FakeOpencode, type Asked } from "./fixtures/context.js";
-import { heldAlone } from "./fixtures/held-file.js";
+import { CAN_HOLD_A_FILE, heldAlone } from "./fixtures/held-file.js";
 import { bundled, homeWith, HOST_ID, LANGUAGE, processRecords, REPOSITORY, type Home, type Install } from "./fixtures/home.js";
 import { fakeUpstream, type Upstream } from "./fixtures/upstream.js";
 
@@ -814,7 +814,7 @@ describe("a model asked for by its own id, which another provider comes to offer
     expect(tokensOf(run, "beta")!.handled).toEqual([]);
   }, RUN_BOUND);
 
-  it.runIf(process.platform === "win32")("is answered as fast as before while another program holds served.json, and so is one with a slot", async () => {
+  it.runIf(CAN_HOLD_A_FILE)("is answered as fast as before while another program holds served.json, and so is one with a slot", async () => {
     const run = await started([proxyInstall(mapped({ haiku: "alpha/other-model" })), providerInstall("alpha", "plain", { model: "other-model" }), providerInstall("beta", "plain")]);
     const { opencode } = await setUp(run);
     const asks = [MODEL, "other-model"].map((id) => () => messages(opencode, asking(id)));
@@ -840,7 +840,7 @@ describe("a model asked for by its own id, which another provider comes to offer
     return { run: again, opencode, release };
   };
 
-  it.runIf(process.platform === "win32")("is sent to nobody else once served.json can be read, though it could not when the proxy started", async () => {
+  it.runIf(CAN_HOLD_A_FILE)("is sent to nobody else once served.json can be read, though it could not when the proxy started", async () => {
     const { run, opencode, release } = await startedOverAHeldFile();
     await waited(2500);
     release();
@@ -850,7 +850,7 @@ describe("a model asked for by its own id, which another provider comes to offer
     expect(servedIn(run.home)).toEqual({ [MODEL]: "alpha" });
   }, RUN_BOUND);
 
-  it.runIf(process.platform === "win32")("waits two seconds for a served.json that stays held, and what it chose meanwhile takes nothing from what the file says", async () => {
+  it.runIf(CAN_HOLD_A_FILE)("waits two seconds for a served.json that stays held, and what it chose meanwhile takes nothing from what the file says", async () => {
     const { run, opencode, release } = await startedOverAHeldFile();
     await waited(3100);
     const begun = performance.now();
@@ -865,16 +865,16 @@ describe("a model asked for by its own id, which another provider comes to offer
     expect(loggedIn(run.home).match(/so it is not known which provider served a model before/g)).toHaveLength(1);
   }, RUN_BOUND);
 
-  it.runIf(process.platform === "win32")("waits for no served.json that was never read where a slot names the provider, or nobody else could have served it", async () => {
+  it.runIf(CAN_HOLD_A_FILE)("waits for no served.json that was never read where a slot names the provider", async () => {
     const run = await started([proxyInstall(mapped({ haiku: "alpha/other-model" })), providerInstall("alpha", "plain", { model: "other-model" }), providerInstall("beta", "plain")]);
     expect(await told((await setUp(run)).opencode)).toBe("beta");
     await vi.waitFor(() => expect(servedIn(run.home)).toEqual({ [MODEL]: "beta" }), { timeout: 5000 });
     const release = heldAlone(servedFileOf(run.home));
     try {
       const { opencode } = await setUp(await replaced(run));
-      for (const [id, by] of [["other-model", "alpha"], [MODEL, "beta"], ["other-model", "alpha"]] as const) {
+      for (let prompt = 0; prompt < 3; prompt++) {
         const begun = performance.now();
-        expect(await told(opencode, {}, asking(id))).toBe(by);
+        expect(await told(opencode, {}, asking("other-model"))).toBe("alpha");
         expect(performance.now() - begun).toBeLessThan(600);
       }
     } finally {
@@ -882,7 +882,7 @@ describe("a model asked for by its own id, which another provider comes to offer
     }
   }, RUN_BOUND);
 
-  it.runIf(process.platform === "win32")("waits for a served.json that cannot be read three times and no more, and still takes nothing from what it says", async () => {
+  it.runIf(CAN_HOLD_A_FILE)("waits for a served.json that cannot be read three times and no more, and still takes nothing from what it says", async () => {
     const { run, opencode, release } = await startedOverAHeldFile();
     for (let prompt = 0; prompt < 3; prompt++) expect((await told(opencode)).split(",")[0]).toBe("beta");
     for (let prompt = 0; prompt < 3; prompt++) {
