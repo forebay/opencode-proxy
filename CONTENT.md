@@ -223,10 +223,20 @@ decide is refused, naming the full ids. The entry has the smallest sizes of thos
 was switched off, and over a replaced host, with the sizes known last. A prompt for it is refused, naming the provider that offered it. The
 list is made anew only when the providers or their models changed: no prompt and no reading of `served.json` has OpenCode list its models.
 
+**An id keeps the meaning it was listed with first**, for as long as the process runs: one provider's model, or whoever's goes by that name.
+C reads `x:model` as the provider `x`'s once one of that name is there, though another provider offered a model called just so before. A prompt for
+such an id goes to nobody then, and the refusal names an id for each of the two models (`src/refusals.ts`), or says to start again where one has none.
+An id that already reads as a provider's when it would be listed first is not listed for anybody else, who gets the full one.
+
+What was listed is kept per plugin folder and never taken back, so it grows with every model a provider ever offered in the process.
+
 **The full id that OpenCode is configured for is listed also while one provider alone offers the model**. `setup` reads it through
 `model.transform`, which a loader's entry has to hand on, and which tells of it only where the front door is set up after OpenCode loaded its
 other plugins (observed with 2.5.1 and 2.6.6, `test/opencode.test.ts`). Such an entry may list the id itself before the front door is up, but knows no sizes and
 lets a prompt wait for a provider that lists it, about ten seconds. A full id that only an agent or a session names is the entry's to list.
+
+**What was listed in an earlier process is not**, so without a loader's entry, which lists it by itself, a new window opens on another model the user
+used, also one of another vendor, while the provider of ours is not there.
 
 ## What changes while OpenCode runs
 

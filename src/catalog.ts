@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { messageOf } from "./error-message.js";
 import { Listing } from "./listing.js";
 import type { Entry } from "./own-id.js";
+import { goneText, switchedOffText } from "./refusals.js";
 import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogReadAnswer, CatalogTimer, Handle, LogLine, Connector, ModelSource, Routing, RoutingEnums, RoutingProfile, Slot, Pair } from "./services.js";
 
 /** What routing reads of the providers as the catalog stands. */
@@ -27,6 +28,8 @@ export interface CatalogOptions {
   readonly switchedOff: () => Promise<ReadonlySet<string>>;
   /** What OpenCode was told of so far, by id, which is added to. */
   readonly listed: Map<string, Entry>;
+  /** What opens the interface, as a refusal tells it. */
+  readonly interfaceCommand: string;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   readonly now: () => number;
 }
@@ -76,11 +79,11 @@ function listedModels({ entries, entry_sources, providers }: CatalogReadAnswer):
   });
 }
 
-function entriesOf({ served_entries, entry_sources, providers }: CatalogReadAnswer): Entry[] {
+function entriesOf({ served_entries, entry_sources, providers }: CatalogReadAnswer, pluginOf: (provider: string) => string | undefined): Entry[] {
   const statedBy = statedModels(providers);
   return served_entries.map((entry, index) => {
     const source = entry_sources[index]!;
-    return { ...entry, source, stated: statedBy(source)?.name ?? source.model };
+    return { ...entry, source, plugin: pluginOf(source.provider), stated: statedBy(source)?.name ?? source.model };
   });
 }
 
@@ -189,9 +192,21 @@ export class Catalog {
     this.#listing.name(id);
   }
 
-  /** The provider that offered the listed model last, undefined while it does. */
-  goneFrom(model: string): string | undefined {
-    return this.#listing.goneFrom(model);
+  /** Why nobody is asked for the listed model, whatever C would do, once its id came to mean another. */
+  turned(model: string): string | undefined {
+    const turned = this.#listing.turned(model);
+    return turned === undefined ? undefined : (this.#switchedOff(this.#listing.goneBy(model), model) ?? turned);
+  }
+
+  /** C's refusal of the model, which names the provider that offered it last once that does no more. */
+  refusalOf(model: string, message: string): string {
+    const gone = this.#listing.goneBy(model);
+    return gone === undefined ? message : goneText(message, gone.source.provider, model, this.#switchedOff(gone, model));
+  }
+
+  #switchedOff(gone: Entry | undefined, model: string): string | undefined {
+    if (gone?.plugin === undefined || !this.isUnwanted(gone.plugin)) return undefined;
+    return switchedOffText(gone.source.provider, model, this.#options.interfaceCommand);
   }
 
   /** The provider the plugin answered to be, as the model map and the listing name it; its own name until it answered. */
@@ -307,8 +322,9 @@ export class Catalog {
     });
     const listed = listedModels(read);
     this.#warnOfAssumedWindows(read, listed);
-    this.#listing.tell(entriesOf(read));
-    return { names: read.providers.map(({ provider }) => provider), catalog: read.providers, slots: read.slots, listed };
+    const names = read.providers.map(({ provider }) => provider);
+    this.#listing.tell(entriesOf(read, (provider) => [...this.#offers].find(([, { name }]) => name === provider)?.[0]), names);
+    return { names, catalog: read.providers, slots: read.slots, listed };
   }
 
   /** Logs once of each model that the window OpenCode is told is the setting's. */

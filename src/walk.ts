@@ -1,6 +1,7 @@
 import { AnswererTold, type Answerers, type Reader } from "./answerers.js";
 import type { Catalog, Snapshot } from "./catalog.js";
 import { messageOf, UNKNOWN_ANSWER } from "./error-message.js";
+import { PICK_MODEL } from "./refusals.js";
 import { Relay, released } from "./relay.js";
 import type { Anthropic, CatalogModel, Enums, Handle, LogLine, Pair, Connector, ConnectorHandleAnswer, Report, Routing, SessionPlan, StepAnswer, StepArgument } from "./services.js";
 import type { ServedRecord } from "./served-record.js";
@@ -55,9 +56,6 @@ interface Exchange {
   hasCalled: boolean;
 }
 
-/** With what the user picks another model in OpenCode, which goes on asking for the picked one. */
-const PICK_MODEL = "/models";
-
 function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArgument {
   const { settings, servedRecord } = exchange.walker;
   const { servers } = servedRecord;
@@ -79,7 +77,17 @@ function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArg
   };
 }
 
+/** The step that refuses the request without C, whose own refusals an application does not repeat either. */
+function refusing(message: string, { routing }: Enums): StepAnswer {
+  const { FOREBAY_STEP_REPLY: kind } = routing.forebay_step_kind;
+  const { FOREBAY_REPLY_API_ERROR: reply_kind } = routing.forebay_reply_kind;
+  return { kind, reply_kind, status: 503, message, headers: [{ name: "x-should-retry", value: "false" }], has_reset_at: 0, reset_at: 0, log: [], notices: [] };
+}
+
 async function stepped(exchange: Exchange, walk?: Handle, report?: Report): Promise<StepAnswer> {
+  const { model } = exchange.request;
+  const turned = model === null || exchange.hasCalled ? undefined : exchange.walker.catalog.turned(model);
+  if (turned !== undefined) return refusing(turned, exchange.walker.enums);
   const answer = await exchange.walker.routing.step({ argument: argumentOf(exchange, walk, report) });
   exchange.walker.writeLog(answer.log);
   await exchange.answererTold.stepped(answer);
@@ -225,10 +233,8 @@ async function rateLimited(exchange: Exchange, answer: StepAnswer): Promise<void
   exchange.outlet.whole(reply.status, reply.headers, reply.body);
 }
 
-/** The refusal, which says also whose the model was when C, that knows only who is there, does not. */
 function refusalOf({ walker, request: { model }, hasCalled }: Exchange, message: string): string {
-  const provider = model === null || hasCalled ? undefined : walker.catalog.goneFrom(model);
-  return provider === undefined || message.includes(provider) ? message : `${provider} does not offer ${model} any more: ${message}`;
+  return model === null || hasCalled ? message : walker.catalog.refusalOf(model, message);
 }
 
 async function replied(exchange: Exchange, answer: StepAnswer): Promise<void> {

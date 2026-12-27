@@ -3,6 +3,8 @@ import type { CatalogModel, ModelSource } from "./services.js";
 /** A model as OpenCode lists it, whose it is, and the name its provider gave it. */
 export interface Entry extends CatalogModel {
   readonly source: ModelSource;
+  /** The plugin whose provider that is, undefined once it left. */
+  readonly plugin?: string;
   readonly stated: string;
 }
 
@@ -16,6 +18,11 @@ export function takesImages({ has_takes, takes }: CatalogModel): boolean {
 /** The id that means this provider's model, whoever else offers it. */
 export function fullId({ provider, model }: ModelSource): string {
   return `${provider}:${model}`;
+}
+
+/** Whether an entry is listed by what its provider calls the model, so that it means whoever offers that. */
+export function isOwnId({ id, source }: Entry): boolean {
+  return id === source.model;
 }
 
 /** The smallest of the sizes that are known, 0 when none is. */
@@ -35,10 +42,9 @@ function byOwnId(id: string, offered: readonly Entry[]): Entry {
   return { ...least, id, name: `${least.stated} (${SEVERAL})`, has_context: context > 0 ? 1 : 0, context, has_output: output > 0 ? 1 : 0, output };
 }
 
-/** The models that are listed for each of their providers only, by their own ids, but for one that means a provider by its beginning. */
+/** The models that are listed for each of their providers only, by their own ids. */
 export function ownIdsOf(entries: readonly Entry[]): readonly Entry[] {
   const listed = new Set(entries.map(({ id }) => id));
-  const providers = new Set(entries.map(({ source }) => source.provider));
-  const contested = [...Map.groupBy(entries, ({ source }) => source.model)].filter(([id]) => !listed.has(id) && !providers.has(id.slice(0, Math.max(0, id.indexOf(":")))));
+  const contested = [...Map.groupBy(entries, ({ source }) => source.model)].filter(([id]) => !listed.has(id));
   return contested.map(([id, offered]) => byOwnId(id, offered));
 }

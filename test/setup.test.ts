@@ -1,4 +1,5 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { startHost, type RunningHost } from "@weivel/typescript/program";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
@@ -1050,7 +1051,61 @@ describe("a listed model nobody offers any more", () => {
     const { opencode } = await setUp(await replaced(run));
 
     expect(listed(opencode)).toEqual(before);
-    await expectRefused(await messages(opencode, MESSAGES), `alpha does not offer ${MODEL} any more: no running provider offers ${MODEL}`);
+    for (const model of [MODEL, `alpha:${MODEL}`]) await expectRefused(await messages(opencode, asking(model)), `the provider alpha is switched off, so nothing serves ${model}: switch it on again in the interface, which opencode-loader opens, then close every window and start again, or pick another model with /models`);
+  }, RUN_BOUND);
+
+  it("is refused so too after that where no other provider is left", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain")]);
+    await setUp(run);
+    disable(run.home, "alpha");
+
+    const { opencode } = await setUp(await replaced(run));
+
+    await expectRefused(await messages(opencode, MESSAGES), "the provider alpha is switched off, so nothing serves");
+    switched(run.home, "alpha", true);
+    await expectRefused(await messages(opencode, MESSAGES), "the provider alpha is not running, as this session goes on without it");
+  }, RUN_BOUND);
+
+  it("is refused with its provider's name also where that is a word of the refusal", async () => {
+    const run = await started([proxyInstall(), providerInstall("model", "plain")]);
+    const { opencode } = await setUp(run);
+    run.host.service<{ offer(models: string[]): void }>("model", "model:probe")!.offer(["other-model"]);
+    await expectRefused(await messages(opencode, MESSAGES), "model");
+    await messages(opencode, asking("offered-by-none"));
+
+    await expectRefused(await messages(opencode, MESSAGES), `model does not offer ${MODEL} any more: no running provider offers ${MODEL}`);
+  }, RUN_BOUND);
+});
+
+describe("an id that would come to mean another model than the one it was listed for", () => {
+  const listed = (opencode: FakeOpencode): string[] => opencode.registered().models.map(({ id }) => id);
+
+  it("is sent to nobody once the provider it begins with the name of comes, and both models are named by ids that are answered", async () => {
+    const file = join(mkdtempSync(join(tmpdir(), "zeta-")), "answers");
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", { model: "zeta:large" }), providerInstall("zeta", "plain", { model: "large", answersOnce: file })]);
+    const { opencode } = await setUp(run);
+    expect(listed(opencode)).toEqual(["zeta:large"]);
+
+    writeFileSync(file, "");
+    await expect.poll(() => listed(opencode), { timeout: 30_000 }).toEqual(["zeta:large", "alpha:zeta:large", "large"]);
+
+    await expectRefused(await messages(opencode, asking("zeta:large")), "zeta:large was listed for zeta:large of alpha and now means large of zeta: pick alpha:zeta:large or large with /models, then send the prompt again");
+    expect(["alpha", "zeta"].map((id) => tokensOf(run, id)!.handled)).toEqual([[], []]);
+    expect(await (await messages(opencode, asking("alpha:zeta:large"))).text()).toContain("served by alpha");
+    expect(await (await messages(opencode, asking("large"))).text()).toContain("served by zeta");
+  }, RUN_BOUND);
+
+  it("is sent to nobody once its provider left and another offers a model of that very name", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", { model: "small" }), providerInstall("beta", "plain", { model: "large" }), providerInstall("zeta", "plain", { model: "large" })]);
+    expect(listed((await setUp(run)).opencode)).toContain("zeta:large");
+    disable(run.home, "zeta");
+    const { settings_file } = run.home.installs.find(({ id }) => id === "alpha")!;
+    writeFileSync(settings_file, JSON.stringify({ ...JSON.parse(readFileSync(settings_file, "utf8")), model: "zeta:large" }));
+
+    const { opencode } = await setUp(await replaced(run));
+
+    await expectRefused(await messages(opencode, asking("zeta:large")), "the provider zeta is switched off, so nothing serves zeta:large");
+    expect(await (await messages(opencode, asking("alpha:zeta:large"))).text()).toContain("served by alpha");
   }, RUN_BOUND);
 });
 
@@ -1625,7 +1680,7 @@ describe("what the proxy sends upstream", () => {
     const next = await replaced(run);
     const { opencode } = await setUp(next);
     await askedForEverything(opencode);
-    await expectRefused(await messages(opencode, MESSAGES), "the provider alpha is not running, as it was disabled while this session was open");
+    await expectRefused(await messages(opencode, MESSAGES), `the provider alpha is switched off, so nothing serves ${MODEL}`);
     expect(await next.host.service<OpencodePlugin>("opencode-proxy", SERVICE)!.isBare()).toBe(false);
     expect(upstream.received).toEqual([]);
   }, RUN_BOUND);

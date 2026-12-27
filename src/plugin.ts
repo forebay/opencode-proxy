@@ -114,7 +114,7 @@ async function started(context: PluginContext): Promise<Running> {
   const providers = (): Connector[] => context.capabilities.all(connectorType);
   const pluginOf = (connector: Connector): string | undefined => context.capabilities.providerOf(connector);
   const servedRecord = await ServedRecord.opened(routing, join(folder, SERVED_FILE), warn);
-  const catalog = await Catalog.opened({ providers, pluginOf, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, modelMap: modelMapReader(session, settings, warn), switchedOff, listed: listedIn(folder), writeLog, now: steadyNow });
+  const catalog = await Catalog.opened({ providers, pluginOf, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, modelMap: modelMapReader(session, settings, warn), switchedOff, listed: listedIn(folder), interfaceCommand: String(settings.interfaceCommand), writeLog, now: steadyNow });
   if (providers().length > 0) catalog.noticed();
   const unwatch = context.capabilities.watch(connectorType, () => catalog.noticed());
   const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedRecord, answerers: new Answerers(), sessionPlan: () => planOf(session, catalog), writeLog, warn };
