@@ -735,6 +735,36 @@ describe("a model that two providers offer", () => {
     await expectRefused(await messages(opencode, MESSAGES), `pick alpha:${MODEL} or beta:${MODEL} with /models`);
   }, RUN_BOUND);
 
+  const listed = (opencode: FakeOpencode): unknown[] => opencode.registered().models.map(({ id, name, limit }) => [id, name, limit.context, limit.output]);
+  const each = [[`alpha:${MODEL}`, `${MODEL} (alpha)`, 1_000_000, 64_000], [`beta:${MODEL}`, `${MODEL} (beta)`, 200_000, 8_000]];
+  const byItself = [MODEL, MODEL, 200_000, 8_000];
+
+  it("stays listed by its own id once the second answers late, with the smallest sizes, and that id is answered", async () => {
+    const [alpha] = both();
+    const beta = providerInstall("beta", "plain", { context: "200000", output: "8000", firstAskDelay: "8000" });
+    const { opencode } = await setUp(await started([proxyInstall(mapped({ haiku: `beta/${MODEL}` })), alpha!, beta]));
+    expect(listed(opencode)).toEqual([[MODEL, MODEL, expect.any(Number), expect.any(Number)]]);
+
+    await expect.poll(() => listed(opencode), { timeout: 30_000 }).toEqual([...each, byItself]);
+    expect(await (await messages(opencode, MESSAGES)).text()).toContain("served by beta");
+  }, RUN_BOUND);
+
+  it("stays listed by its own id once the second answers late though no slot holds it, and the refusal names both", async () => {
+    const [alpha] = both();
+    const beta = providerInstall("beta", "plain", { context: "200000", output: "8000", firstAskDelay: "8000" });
+    const { opencode } = await setUp(await started([proxyInstall(), alpha!, beta]));
+
+    await expect.poll(() => listed(opencode), { timeout: 30_000 }).toEqual([...each, byItself]);
+    await expectRefused(await messages(opencode, MESSAGES), `pick alpha:${MODEL} or beta:${MODEL} with /models`);
+  }, RUN_BOUND);
+
+  it("is listed by its own id too from the start while a slot holds it, which says who answers", async () => {
+    const { opencode } = await setUp(await started([proxyInstall(mapped({ haiku: `beta/${MODEL}` })), ...both()]));
+
+    expect(listed(opencode)).toEqual([...each, byItself]);
+    expect(await (await messages(opencode, MESSAGES)).text()).toContain("served by beta");
+  }, RUN_BOUND);
+
   it("is refused by its own id while one of them may still answer, naming no id OpenCode does not list", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain"), providerInstall("beta", "plain", { modelsDelay: "60000" })]);
     const { opencode } = await setUp(run);
@@ -1001,6 +1031,14 @@ describe("the model OpenCode is configured for", () => {
     const folder = await setUp(run, new FakeOpencode({ providerID: "forebay", modelID: `alpha:${MODEL}` }));
 
     expect(listed(folder)).toEqual([full, [`beta:${MODEL}`, `${MODEL} (beta)`, 1_000_000]]);
+  }, RUN_BOUND);
+
+  it("is listed by its own id too where two providers offer it and it is configured by that one", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", SIZES), providerInstall("beta", "plain", SIZES)]);
+
+    const folder = await setUp(run, new FakeOpencode({ providerID: "forebay", modelID: MODEL }));
+
+    expect(listed(folder)).toEqual([full, [`beta:${MODEL}`, `${MODEL} (beta)`, 1_000_000], plain]);
   }, RUN_BOUND);
 });
 

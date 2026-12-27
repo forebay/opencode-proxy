@@ -1,11 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { messageOf } from "./error-message.js";
+import { withOwnIds, type Entry } from "./own-id.js";
 import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogReadAnswer, CatalogTimer, Handle, LogLine, Connector, ModelSource, Routing, RoutingEnums, RoutingProfile, Slot, Pair } from "./services.js";
-
-/** A model as OpenCode lists it, and whose it is. */
-export interface Entry extends CatalogModel {
-  readonly source: ModelSource;
-}
 
 /** What routing reads of the providers as the catalog stands. */
 export interface Snapshot {
@@ -71,6 +67,12 @@ function listedModels({ entries, entry_sources, providers }: CatalogReadAnswer):
   });
 }
 
+/** The ids of the models the user's slots hold, by which OpenCode may ask for them whoever offers them too. */
+function heldIds(slots: readonly Slot[]): string[] {
+  const chosen = slots.filter(({ slot }) => !slot.startsWith("$"));
+  return chosen.flatMap(({ chain }) => (chain as readonly Partial<ModelSource>[]).map(({ model }) => model ?? ""));
+}
+
 /**
  * The providers' models, kept by forebay-library's catalog object: this performs the asks it names, sets and clears
  * the timers it names and parks each request on the round it names until it lists that round as released.
@@ -92,6 +94,8 @@ export class Catalog {
   readonly #readings = new Set<Promise<void>>();
   #looking: NodeJS.Timeout | undefined;
   #entries: readonly Entry[] = [];
+  /** The ids OpenCode was told of that name no provider, which a session that runs may go on with. */
+  readonly #toldIds = new Set<string>();
   #byName = new Map<string, Connector>();
   readonly #askedHeaders = new WeakMap<Connector, ReadonlySet<string>>();
   #named = 0;
@@ -283,8 +287,18 @@ export class Catalog {
     });
     const listed = listedModels(read);
     this.#warnOfAssumedWindows(read, listed);
-    this.#keep(read.served_entries.map((entry, index) => ({ ...entry, source: read.entry_sources[index]! })));
+    this.#list(read);
     return { names: read.providers.map(({ provider }) => provider), catalog: read.providers, slots: read.slots, listed };
+  }
+
+  /** @implNote OpenCode sends nothing for an id it does not list, so one that has an answer stays when another provider joins. */
+  #list({ served_entries, entry_sources, providers, slots }: CatalogReadAnswer): void {
+    const entries = served_entries.map((entry, index): Entry => {
+      const source = entry_sources[index]!;
+      return { ...entry, source, stated: statedModel(providers, source)?.name ?? source.model };
+    });
+    for (const { id, source } of entries) if (id === source.model) this.#toldIds.add(id);
+    this.#keep(withOwnIds(entries, new Set([...this.#toldIds, ...heldIds(slots)])));
   }
 
   #keep(entries: readonly Entry[]): void {

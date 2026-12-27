@@ -214,6 +214,11 @@ session without a provider goes without the marked thinking, which a service tha
 goes there as it came, as an `upstream` may be a service whose models sign nothing; a block of a provider's that broke off before it
 ended, unsigned, is such a one too. Thinking with a signature and no mark is another service's, so no provider gets it.
 
+**A plain id that OpenCode may still ask for stays listed beside the full ones** (`src/own-id.ts`), since for one it does not list
+OpenCode ends the prompt with `Model unavailable` and never asks the proxy: one that was listed before the second provider answered, as when a
+provider is slow at a start, one a slot of the user's holds, and the one OpenCode is configured for. It has the smallest sizes of those that offer
+it, as each of them may come to answer. After a restart a session that goes on with a plain id that is none of these is not listed.
+
 **The model that OpenCode is configured for is listed by the id it is configured by**, also by its full id while one provider alone
 offers it, since OpenCode takes another vendor's model for one it does not list. `setup` reads it through `model.transform`, which a
 loader's entry has to hand on. Any other full id that an agent or a session names is the entry's to list.
