@@ -728,8 +728,8 @@ describe("a model that two providers offer", () => {
     const { opencode } = await setUp(run);
 
     expect(opencode.registered().models.map(({ id, name, family, limit }) => ({ id, name, family, limit }))).toEqual([
-      { id: `alpha:${MODEL}`, name: `${MODEL} (alpha)`, family: "claude-sonnet", limit: { context: 1_000_000, output: 64_000 } },
-      { id: `beta:${MODEL}`, name: `${MODEL} (beta)`, family: "claude-sonnet", limit: { context: 200_000, output: 8_000 } },
+      { id: `alpha:${MODEL}`, name: `${MODEL} (alpha)`, family: "claude", limit: { context: 1_000_000, output: 64_000 } },
+      { id: `beta:${MODEL}`, name: `${MODEL} (beta)`, family: "claude", limit: { context: 200_000, output: 8_000 } },
     ]);
     for (const provider of ["beta", "alpha"]) expect(await (await messages(opencode, asking(`${provider}:${MODEL}`))).text()).toContain(`served by ${provider}`);
     await expectRefused(await messages(opencode, MESSAGES), `pick alpha:${MODEL} or beta:${MODEL} with /models`);
