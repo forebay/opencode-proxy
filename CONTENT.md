@@ -122,7 +122,7 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   C names when it fails after bytes went out; the stream is freed through the provider's `release_stream` when it
   offers one, OpenCode cancelling the request included.
 - `src/outlet.ts`: the Response a request answers, whole or streamed, and the caller going away.
-- `src/pass-through.ts`: `routing.pass_through` and `reply_headers`, the answer reported rewritten since `fetch`
+- `src/pass-through.ts`: the bytes `anthropic.own_service_body` answers, `routing.pass_through` and `reply_headers`, the answer reported rewritten since `fetch`
   decodes a compressed body itself, and `routing.failure` for an unreachable upstream.
 - `src/catalog.ts`: the providers' models, kept by forebay-library's catalog object; it performs the asks and sets the
   timers C names and parks each request that waits on the round C names. A listing waits for an open round; any other
@@ -174,9 +174,10 @@ slash and an escape in the path name the same request.
 **A model that two providers offer is listed for each, as `<provider>:<model>`**, and one that a single provider offers by
 its own id, unless that id begins with a provider's name and a colon. The full id always means that provider: once that one
 is gone it is refused, or goes on to what the user put behind that very model in a slot, which may be another provider's. A
-prompt for the plain id of a model two offer goes by the user's slot that holds it; with none, or with two slots that hold it
-at different providers, it is refused, naming the ids to pick from. While a provider may still answer that it offers the
-model too, a plain id no slot holds waits for one round and is then refused, saying to try again, since OpenCode takes no id it does not list; past a provider
+prompt for the plain id of a model two offer goes by the user's slot that holds it; with none, to the running one of them that
+served it last. With no such record, or with two slots that hold it at different providers, it is refused, naming the ids to pick from. While a provider may still answer that it offers the
+model too, a plain id no slot holds waits for one round and is then refused, saying to try again, since OpenCode takes no id it does not list, unless the one that offers it
+served it last; past a provider
 that failed or is silent it is served, which the log and a line before the answer say.
 
 **A plain id stays with the provider that served it**, also after a restart: which one that was stands in `served.json` in the
@@ -187,7 +188,10 @@ no more, the other one serves, which the log says once (`beta serves ..., which 
 **The line stands before the first answer of each session**, once for each model and provider, since OpenCode's plugin interface
 has no message to show a user of the desktop app: a toast belongs to a plugin of the terminal. An answer no user reads carries
 none, that is a title, a summary or a session an agent began, which `session.get` tells, so a loader's entry has to hand that on.
-It is taken off what is sent later, so no model reads it. When this process starts again, a session may be told of the doubt
+OpenCode has two seconds to say so; without an answer nobody is told, which the log says.
+It is taken off what this proxy sends later, to a provider and upstream, so no model behind it reads it. A session that goes on past
+the proxy keeps the line, and the model reads it there: one whose user switches to a model of another provider of OpenCode. The conversations inside a batch are sent as they came too. A block of
+the assistant that is exactly such a line is taken off too, whoever wrote it. When this process starts again, a session may be told of the doubt
 again, not of the change.
 
 **The model that OpenCode is configured for is listed by the id it is configured by**, also by its full id while one provider alone

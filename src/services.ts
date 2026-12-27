@@ -270,6 +270,8 @@ export interface Anthropic {
   model_lookup(input: { argument: { models: readonly CatalogModel[]; id: string } }): Promise<Body>;
   rate_limit_reply(input: { argument: RateLimitArgument }): Promise<Reply>;
   estimate_tokens(input: { argument: { bytes: Uint8Array } }): Promise<Body>;
+  /** The body as the service that speaks this wire itself takes it, `bytes` only when `is_cut` is 1. */
+  own_service_body(input: { argument: { bytes: Uint8Array } }): Promise<{ is_cut: number; bytes: Uint8Array }>;
 }
 
 export interface ConnectorHandleAnswer {

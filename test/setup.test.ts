@@ -633,6 +633,18 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     expect(opencode.registered().models).toEqual([]);
   }, RUN_BOUND);
 
+  it("with no provider installed, sends a conversation upstream without the lines the user was told in it", async () => {
+    const run = await started([proxyInstall()]);
+    const { opencode } = await setUp(run);
+    const line = { type: "text", text: "forebay: The provider of a model changed: Acme Inc. answers Big. Model now, which beta answered before. Put the model in a slot of the model map to keep it at one.\n\n" };
+    const said = { type: "text", text: "hello" };
+    const talk = (content: unknown[]): string => JSON.stringify({ ...JSON.parse(MESSAGES), messages: [{ role: "user", content: "hi" }, { role: "assistant", content }, { role: "user", content: "go on" }] });
+
+    expect((await messages(opencode, talk([line, said]))).status).toBe(200);
+
+    expect(upstream.received[0]?.body).toBe(talk([said]));
+  }, RUN_BOUND);
+
   it.each([
     ["the whole placeholder", (placeholder: string) => placeholder],
     ["the bare key", (placeholder: string) => placeholder.replace(/^Bearer /, "")],
@@ -704,7 +716,7 @@ describe("a model that two providers offer", () => {
 
 describe("a model asked for by its own id, which another provider comes to offer", () => {
   const CHANGED = `forebay: The provider of a model changed: beta answers ${MODEL} now, which alpha answered before.`;
-  const UNSURE = `forebay: Another provider may offer this model too, as one has not said which it serves: alpha answers ${MODEL}.`;
+  const UNSURE = `forebay: Another provider may offer this model too: alpha answers ${MODEL}. One provider has not said which models it serves.`;
   const told = async (opencode: FakeOpencode, asked: Asked = {}, body = MESSAGES): Promise<string> => {
     const text = await (await messages(opencode, body, asked)).text();
     return [/(?:served|streamed) by (\w+)/.exec(text)?.[1] ?? text, ...(text.includes(CHANGED) ? ["changed"] : []), ...(text.includes(UNSURE) ? ["unsure"] : [])].join(", ");
@@ -728,6 +740,13 @@ describe("a model asked for by its own id, which another provider comes to offer
     expect(await told(opencode, {}, asking(`beta:${MODEL}`))).toBe("beta");
   }, RUN_BOUND);
 
+  it("stays with the one that served it while both run, though it is listed for each by its full id", async () => {
+    const { run, opencode } = await restarted("plain", () => undefined);
+
+    expect([await told(opencode), await told(opencode, { sessionID: "ses_two" })]).toEqual(["alpha", "alpha"]);
+    expect(tokensOf(run, "beta")!.handled).toEqual([]);
+  }, RUN_BOUND);
+
   it.each(["plain", "stream"])("goes to the other one after a restart once the user switched the first off, which every session is told once before a %s answer", async (mode) => {
     const { opencode } = await restarted(mode, (home) => disable(home, "alpha"));
     opencode.parents.set("ses_child", "ses_one");
@@ -746,6 +765,17 @@ describe("a model asked for by its own id, which another provider comes to offer
     expect(await told(opencode)).toBe("beta, changed");
     await run.host.stop();
     expect(loggedIn(run.home)).toContain("OpenCode cannot tell whose session ses_test is, so its user is told of no change of provider: no session is told");
+  }, RUN_BOUND);
+
+  it("is answered without the line, which the log says, when OpenCode does not say whose the session is", async () => {
+    const { run, opencode } = await restarted("plain", (home) => disable(home, "alpha"));
+    opencode.sessionsHang = true;
+
+    expect(await told(opencode)).toBe("beta");
+    opencode.sessionsHang = false;
+    expect(await told(opencode)).toBe("beta, changed");
+    await run.host.stop();
+    expect(loggedIn(run.home)).toContain("OpenCode cannot tell whose session ses_test is, so its user is told of no change of provider: it did not say within 2000 ms");
   }, RUN_BOUND);
 
   it("is told once in every session to have an answer of one provider while another failed to say what it offers", async () => {

@@ -15,6 +15,9 @@ const ANTHROPIC_CLIENT = "@opencode/ai/providers/anthropic-compatible";
  */
 const ANTHROPIC_ONLY = { supportsSystemUpdates: false, supportsEffortUpdates: false, supportsThinkingBlockBinding: false };
 
+/** How long an answer waits for OpenCode to say whose it is. */
+const SESSION_MILLISECONDS = 2000;
+
 /** Settles `finished` once no request that ran at the unload runs any more; it is missing when none ran. */
 export interface Unloaded {
   readonly finished?: Promise<void>;
@@ -89,6 +92,19 @@ function followConfigured(context: OpencodeContext, providerID: string, chosen: 
   });
 }
 
+/** What `asked` settles to, failing once it took too long. */
+async function inTime<Answer>(asked: Promise<Answer>): Promise<Answer> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`it did not say within ${SESSION_MILLISECONDS} ms`)), SESSION_MILLISECONDS);
+  });
+  try {
+    return await Promise.race([asked, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * The session whose user reads the answer, none for an answer that OpenCode or an agent works on.
  * @implNote One OpenCode cannot tell of may be an agent's, whose caller would take the line for a part of the answer.
@@ -96,7 +112,7 @@ function followConfigured(context: OpencodeContext, providerID: string, chosen: 
 async function readerOf(proxy: Proxy, context: OpencodeContext, { sessionID, kind }: HttpRequestEvent): Promise<Reader | undefined> {
   if (kind !== "primary") return undefined;
   try {
-    const { parentID } = await context.session.get({ sessionID });
+    const { parentID } = await inTime(context.session.get({ sessionID }));
     return parentID === undefined || parentID === null ? { id: sessionID } : undefined;
   } catch (error) {
     proxy.warn(`OpenCode cannot tell whose session ${sessionID} is, so its user is told of no change of provider: ${messageOf(error)}`);
