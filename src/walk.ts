@@ -3,6 +3,7 @@ import type { Catalog, Snapshot } from "./catalog.js";
 import { messageOf, UNKNOWN_ANSWER } from "./error-message.js";
 import { Relay, released } from "./relay.js";
 import type { Anthropic, CatalogModel, Enums, Handle, LogLine, Pair, Connector, ConnectorHandleAnswer, Report, Routing, SessionPlan, StepAnswer, StepArgument } from "./services.js";
+import type { ServedRecord } from "./served-record.js";
 import type { ProxySettings } from "./settings.js";
 import type { Outlet } from "./outlet.js";
 import { dueOf, ToldFirst } from "./told-first.js";
@@ -14,8 +15,8 @@ export interface Walker {
   readonly enums: Enums;
   readonly settings: ProxySettings;
   readonly catalog: Catalog;
-  /** Where C keeps which provider last answered each model asked for, across the proxy's restarts. */
-  readonly servedFile: string;
+  /** Which provider last answered each model asked for, across the proxy's restarts. */
+  readonly servedRecord: ServedRecord;
   readonly answerers: Answerers;
   /** The conversation whose user reads the answer, undefined for an answer no user reads. */
   readonly readerOf: () => Promise<Reader | undefined>;
@@ -54,7 +55,8 @@ interface Exchange {
 const PICK_MODEL = "/models";
 
 function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArgument {
-  const { settings, servedFile } = exchange.walker;
+  const { settings, servedRecord } = exchange.walker;
+  const { servers } = servedRecord;
   return {
     providers: exchange.snapshot.names,
     profile: settings.profile,
@@ -66,7 +68,7 @@ function argumentOf(exchange: Exchange, walk?: Handle, report?: Report): StepArg
     refreshed: exchange.refreshed ? 1 : 0,
     interface_command: settings.interfaceCommand,
     pick_model: PICK_MODEL,
-    served_file: servedFile,
+    ...(servers === undefined ? {} : { servers }),
     ...(exchange.session === undefined ? {} : { session: exchange.session }),
     ...(walk === undefined ? {} : { walk }),
     ...(report === undefined ? {} : { report }),
@@ -290,6 +292,7 @@ async function nextStep(exchange: Exchange, previous: StepAnswer, report?: Repor
  */
 export async function walk(walker: Walker, request: Walked, outlet: Outlet): Promise<void> {
   const { signal } = outlet;
+  await walker.servedRecord.read();
   const answererTold = new AnswererTold(walker.answerers, request.model, walker.readerOf, walker.enums.routing.forebay_notice_kind);
   const exchange: Exchange = { walker, request, outlet, relay: new Relay(walker.anthropic, walker.enums, outlet), snapshot: await firstSnapshot(walker, request), refreshed: false, answererTold };
   let answer = await stepped(exchange);
@@ -314,5 +317,6 @@ export async function walk(walker: Walker, request: Walked, outlet: Outlet): Pro
   } finally {
     answer.walk?.release();
     exchange.relay.release();
+    walker.servedRecord.keep();
   }
 }

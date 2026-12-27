@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { HttpRequestEvent } from "../src/opencode.js";
 import type { OpencodePlugin } from "../src/setup.js";
 import { FakeOpencode, type Asked } from "./fixtures/context.js";
+import { heldAlone } from "./fixtures/held-file.js";
 import { bundled, homeWith, HOST_ID, LANGUAGE, processRecords, REPOSITORY, type Home, type Install } from "./fixtures/home.js";
 import { fakeUpstream, type Upstream } from "./fixtures/upstream.js";
 
@@ -743,6 +744,43 @@ describe("a model that two providers offer", () => {
   }, RUN_BOUND);
 });
 
+/** The file of the proxy's own folder that keeps who served a model last. */
+function servedFileOf(home: Home): string {
+  const [file] = readdirSync(home.base, { recursive: true, encoding: "utf8" }).filter((each) => /-proxy[\\/]served\.json$/.test(each));
+  return file === undefined ? "" : join(home.base, file);
+}
+
+/** Who served each model last, as that file says. */
+function servedIn(home: Home): Record<string, string> {
+  const file = servedFileOf(home);
+  if (file === "") return {};
+  const { served: providers } = JSON.parse(readFileSync(file, "utf8")) as { served: Record<string, { provider: string }> };
+  return Object.fromEntries(Object.entries(providers).map(([id, { provider }]) => [id, provider]));
+}
+
+interface Waves {
+  readonly statuses: Set<number>;
+  readonly slowest: number;
+}
+
+/** Sends `count` requests in waves of `size`, each asked for in turn, and answers how they went. */
+async function inWaves(asks: readonly (() => Promise<Response>)[], count: number, size: number, pause: number): Promise<Waves> {
+  const asked: Promise<{ status: number; took: number }>[] = [];
+  while (asked.length < count) {
+    for (let each = 0; each < size; each++) {
+      const begun = performance.now();
+      asked.push(
+        asks[each % asks.length]!()
+          .then(async (answer) => ({ status: answer.status, body: await answer.text() }))
+          .then(({ status }) => ({ status, took: performance.now() - begun })),
+      );
+    }
+    await waited(pause);
+  }
+  const answers = await Promise.all(asked);
+  return { statuses: new Set(answers.map(({ status }) => status)), slowest: Math.max(...answers.map(({ took }) => took)) };
+}
+
 describe("a model asked for by its own id, which another provider comes to offer", () => {
   const CHANGED = `forebay: The provider of a model changed: beta answers ${MODEL} now, which alpha answered before.`;
   const UNSURE = `forebay: Another provider may offer this model too: alpha answers ${MODEL}. One provider has not said which models it serves.`;
@@ -774,6 +812,19 @@ describe("a model asked for by its own id, which another provider comes to offer
 
     expect([await told(opencode), await told(opencode, { sessionID: "ses_two" })]).toEqual(["alpha", "alpha"]);
     expect(tokensOf(run, "beta")!.handled).toEqual([]);
+  }, RUN_BOUND);
+
+  it.runIf(process.platform === "win32")("is answered as fast as before while another program holds served.json, and so is one with a slot", async () => {
+    const run = await started([proxyInstall(mapped({ haiku: "alpha/other-model" })), providerInstall("alpha", "plain", { model: "other-model" }), providerInstall("beta", "plain")]);
+    const { opencode } = await setUp(run);
+    const asks = [MODEL, "other-model"].map((id) => () => messages(opencode, asking(id)));
+    expect([await (await asks[0]!()).text(), await (await asks[1]!()).text()]).toEqual([expect.stringContaining("served by beta"), expect.stringContaining("served by alpha")]);
+    await vi.waitFor(() => expect(servedIn(run.home)).toEqual({ [MODEL]: "beta" }), { timeout: 5000 });
+    const before = await inWaves(asks, 40, 2, 100);
+    const release = heldAlone(servedFileOf(run.home));
+    const meanwhile = await inWaves(asks, 40, 2, 100).finally(release);
+    expect([...before.statuses, ...meanwhile.statuses]).toEqual([200, 200]);
+    expect(meanwhile.slowest, `${before.slowest} ms before`).toBeLessThan(before.slowest + 250);
   }, RUN_BOUND);
 
   it.each(["plain", "stream"])("goes to the other one after a restart once the user switched the first off, which every session is told once before a %s answer", async (mode) => {

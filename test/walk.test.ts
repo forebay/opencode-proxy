@@ -15,6 +15,7 @@ function walkerFor(kind: number, released: string[]): Walker {
     enums: { routing: { forebay_step_kind: step } },
     settings: {},
     catalog: { follow: async () => undefined, standing: async () => ({ names: [] }), current: async () => ({ names: [] }) },
+    servedRecord: { read: async () => undefined, keep: () => undefined },
     writeLog: () => undefined,
   } as unknown as Walker;
 }
