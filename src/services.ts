@@ -11,6 +11,14 @@ export interface Pair {
   readonly value: string;
 }
 
+/** Where a request goes and with what: `secret_headers` carry its credentials, and `sends_body` is 0 when its body is left out. */
+export interface Routed {
+  readonly target: string;
+  readonly headers: readonly Pair[];
+  readonly secret_headers: readonly Pair[];
+  readonly sends_body: number;
+}
+
 export interface Handle {
   release(): void;
 }
@@ -208,11 +216,11 @@ export interface Routing {
       upstream: unknown;
       url: string;
       headers: readonly Pair[];
-      body_length: number;
+      method: string;
       placeholder_authorization: unknown;
       placeholder_key_headers: readonly string[];
     };
-  }): Promise<{ target: string; headers: readonly Pair[] }>;
+  }): Promise<Routed>;
   reply_headers(input: { argument: { headers: readonly Pair[]; rewritten: number } }): Promise<{ headers: readonly Pair[] }>;
   failure(input: { argument: { reason: number; upstream?: unknown; detail: string } }): Promise<FailureAnswer>;
   catalog_open(input: { argument: { now: number; profile: RoutingProfile; settings: unknown } }): Promise<CatalogOpenAnswer>;

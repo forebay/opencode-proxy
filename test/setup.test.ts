@@ -1419,4 +1419,44 @@ describe("what the proxy sends upstream", () => {
 
     expect(upstream.received.map(({ url, body }) => [url, body])).toEqual(paths.map((path) => [`/v1${path}`, MESSAGES]));
   }, RUN_BOUND);
+
+  it.each([
+    ["of 0 bytes", "", false],
+    ["of 1 byte", "x", false],
+    ["of 3 MiB", "x".repeat(3 * 1024 * 1024), false],
+    ["of 3 MiB that came in chunks", "x".repeat(3 * 1024 * 1024), true],
+  ])("is a body %s with its own length and the login beside it", async (_size, body, isStreamed) => {
+    const { opencode } = await setUp(await started([proxyInstall()]));
+    const login = { authorization: "Bearer the-users-own", cookie: "a=b; c=d", "x-api-key": "the-users-key" };
+    const init = (): RequestInit => (isStreamed ? { body: new Blob([body]).stream(), duplex: "half" } as RequestInit : { body });
+
+    for (const method of ["POST", "DELETE"]) expect((await opencode.send("/messages", { method, headers: login, ...init() })).status).toBe(200);
+
+    expect(upstream.received.map(({ body: arrived }) => arrived === body)).toEqual([true, true]);
+    for (const { headers, method } of upstream.received) {
+      const isUntold = method === "DELETE" && body === "";
+      expect(headers).toMatchObject({ ...login, host: new URL(upstream.url).host });
+      expect([headers["content-length"], headers["transfer-encoding"]]).toEqual([isUntold ? undefined : String(body.length), undefined]);
+    }
+  }, RUN_BOUND);
+
+  it("is a GET and a HEAD without a body and a length", async () => {
+    const { opencode } = await setUp(await started([proxyInstall()]));
+
+    for (const method of ["GET", "HEAD"]) expect((await opencode.send("/models", { method, headers: { "content-length": "3" } })).status).toBe(200);
+
+    expect(upstream.received.map(({ body, headers }) => [body, headers["content-length"], headers["transfer-encoding"]])).toEqual([["", undefined, undefined], ["", undefined, undefined]]);
+  }, RUN_BOUND);
+
+  it("names no login in the answer and the log when it cannot be reached", async () => {
+    const gone = await fakeUpstream();
+    await gone.close();
+    const run = await started([proxyInstall({ upstream: gone.url })]);
+    const { opencode } = await setUp(run);
+
+    const answer = await opencode.send("/messages", { method: "POST", headers: { authorization: "Bearer the-users-own", cookie: "the-users-own", "x-api-key": "the-users-own" }, body: MESSAGES });
+
+    expect(answer.status).toBe(502);
+    expect(JSON.stringify([...answer.headers]) + (await answer.text()) + loggedIn(run.home)).not.toContain("the-users-own");
+  }, RUN_BOUND);
 });

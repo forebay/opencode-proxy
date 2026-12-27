@@ -1,5 +1,5 @@
 import { headersOf, pairsOf, type Outlet } from "./outlet.js";
-import type { Anthropic, LogLine, Routing, RoutingEnums } from "./services.js";
+import type { Anthropic, LogLine, Routed, Routing, RoutingEnums } from "./services.js";
 
 export interface PassThrough {
   readonly routing: Routing;
@@ -21,11 +21,10 @@ export interface Undecoded {
 
 type Sent = { readonly answer: Response } | { readonly error: Error };
 
-/** @implNote A body is sent only for a method that may carry one, as `fetch` refuses one for GET and HEAD. */
-async function sent(target: string, request: Undecoded, headers: Headers, signal: AbortSignal): Promise<Sent> {
-  const carriesBody = request.method !== "GET" && request.method !== "HEAD";
+async function sent(routed: Routed, method: string, body: Uint8Array, signal: AbortSignal): Promise<Sent> {
+  const headers = headersOf([...routed.headers, ...routed.secret_headers]);
   try {
-    const answer = await fetch(target, { method: request.method, headers, body: carriesBody ? request.body : undefined, signal, redirect: "manual" });
+    const answer = await fetch(routed.target, { method, headers, body: routed.sends_body === 1 ? body : undefined, signal, redirect: "manual" });
     return { answer };
   } catch (error) {
     return { error: error instanceof Error ? error : new Error(String(error)) };
@@ -68,12 +67,12 @@ export async function passThrough(through: PassThrough, request: Undecoded, outl
     upstream: through.upstream,
     url: request.url,
     headers: pairsOf(request.headers),
-    body_length: body.length,
+    method: request.method,
     placeholder_authorization: through.placeholderAuthorization,
     placeholder_key_headers: through.keyHeaders,
   };
   const routed = await through.routing.pass_through({ argument });
-  const answered = await sent(routed.target, { ...request, body }, headersOf(routed.headers), outlet.signal);
+  const answered = await sent(routed, request.method, body, outlet.signal);
   if (outlet.signal.aborted) return;
   if ("error" in answered) {
     await unreachable(through, outlet, answered.error);
