@@ -1,7 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { fullId, isOwnId, ownIdsOf, type Entry } from "./own-id.js";
-import { turnedText } from "./refusals.js";
-import type { ModelSource } from "./services.js";
+import { byFullId, fullId, ownIdsOf, unambiguous, type Entry } from "./own-id.js";
 
 /** Raised with every change of what is kept, so that no version takes over what another left. */
 const LISTED = Symbol.for("opencode-proxy listed 1");
@@ -17,27 +15,15 @@ export function listedIn(folder: string): Map<string, Entry> {
   return folders.get(folder)!;
 }
 
-function byFullId(entry: Entry): Entry {
-  return { ...entry, id: fullId(entry.source), name: `${entry.stated} (${entry.source.provider})` };
-}
-
-/** Whether two entries of one id mean the same model. */
-function isSameMeaning(one: Entry, other: Entry): boolean {
-  return isOwnId(one) ? isOwnId(other) : !isOwnId(other) && one.source.provider === other.source.provider;
-}
-
 /**
  * The models OpenCode is told of: C's entries, beside them each model of several providers by its own id, and whatever was listed before.
  * @implNote OpenCode sends nothing for an id it does not list: it ends the prompt, or silently takes another model, also another vendor's.
- * So who picked an id is refused by this proxy, with the reason, once nobody can be asked for it. For the same reason an id keeps the
- * meaning it was listed with first: C reads one that begins with a provider's name as that provider's, whoever's it was until that came.
+ * So who picked an id is refused by this proxy, with the reason, once nobody can be asked for it.
  */
 export class Listing {
   readonly #listed: Map<string, Entry>;
   readonly #changed: () => void;
   readonly #named = new Set<string>();
-  /** Every provider since the host started, as C goes on reading an id by the name of one that left. */
-  readonly #providers = new Set<string>();
   #read: readonly Entry[] = [];
   #entries: readonly Entry[];
 
@@ -58,14 +44,6 @@ export class Listing {
     return this.#read.some((entry) => isDeepStrictEqual(entry.source, held?.source)) ? undefined : held;
   }
 
-  /** Why nobody is asked for this id, once it would mean another model than the one it was listed for. */
-  turned(id: string): string | undefined {
-    const held = this.#listed.get(id);
-    if (held === undefined) return undefined;
-    const now = this.#othersMeantBy(held);
-    return now.length === 0 ? undefined : turnedText(held, now, this.#listed, this.#read);
-  }
-
   /** Lists the model of this full id, once a provider offers it, also while that one does alone. */
   name(id: string): void {
     if (this.#named.has(id)) return;
@@ -77,44 +55,21 @@ export class Listing {
    * Lists what was read of the providers, which every request reads, so nothing is made of it unless it changed.
    * @implNote What went keeps its place and its last sizes. A full id C lists no more follows its model while that is offered.
    */
-  tell(read: readonly Entry[], providers: readonly string[]): void {
-    if (isDeepStrictEqual(read, this.#read) && providers.every((provider) => this.#providers.has(provider))) return;
+  tell(read: readonly Entry[]): void {
+    if (isDeepStrictEqual(read, this.#read)) return;
     this.#read = read;
-    for (const provider of providers) this.#providers.add(provider);
     this.#list(read);
   }
 
   #list(read: readonly Entry[]): void {
     for (const entry of read) {
       const id = fullId(entry.source);
-      if (this.#listed.has(id) || this.#named.has(id) || !this.#mayStandFor(entry)) this.#keep(byFullId(entry));
+      if (this.#listed.has(id) || this.#named.has(id)) this.#listed.set(id, byFullId(entry));
     }
-    for (const entry of [...read, ...ownIdsOf(read)]) this.#keep(entry);
+    for (const entry of [...read.map(unambiguous), ...ownIdsOf(read)]) this.#listed.set(entry.id, entry);
     const entries = [...this.#listed.values()];
     if (isDeepStrictEqual(entries, this.#entries)) return;
     this.#entries = entries;
     this.#changed();
-  }
-
-  #keep(entry: Entry): void {
-    if (this.#mayStandFor(entry)) this.#listed.set(entry.id, entry);
-  }
-
-  /** Whether the id of the entry means its model, to C and to who picked it before. */
-  #mayStandFor(entry: Entry): boolean {
-    const held = this.#listed.get(entry.id);
-    return (held === undefined || isSameMeaning(held, entry)) && !(isOwnId(entry) && this.#readAsFullId(entry.id).length > 0);
-  }
-
-  /** The model an id is of each provider it begins with the name of. */
-  #readAsFullId(id: string): readonly ModelSource[] {
-    return [...this.#providers].filter((provider) => id.startsWith(`${provider}:`)).map((provider) => ({ provider, model: id.slice(provider.length + 1) }));
-  }
-
-  #othersMeantBy(held: Entry): readonly ModelSource[] {
-    const full = this.#readAsFullId(held.id);
-    if (isOwnId(held)) return full;
-    if (full.some(({ provider }) => provider === held.source.provider)) return [];
-    return [...full, ...this.#read.filter(({ source }) => source.model === held.id).map(({ source }) => source)];
   }
 }

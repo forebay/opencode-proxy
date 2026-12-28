@@ -1077,34 +1077,50 @@ describe("a listed model nobody offers any more", () => {
   }, RUN_BOUND);
 });
 
-describe("an id that would come to mean another model than the one it was listed for", () => {
+describe("a model whose own id holds a colon", () => {
   const listed = (opencode: FakeOpencode): string[] => opencode.registered().models.map(({ id }) => id);
+  const NAMED = "under that id: pick alpha:zeta:large with /models, then send the prompt again";
 
-  it("is sent to nobody once the provider it begins with the name of comes, and both models are named by ids that are answered", async () => {
+  it("is listed by its full id alone, which goes on meaning it once the provider comes that its own begins with the name of", async () => {
     const file = join(mkdtempSync(join(tmpdir(), "zeta-")), "answers");
     const run = await started([proxyInstall(), providerInstall("alpha", "plain", { model: "zeta:large" }), providerInstall("zeta", "plain", { model: "large", answersOnce: file })]);
     const { opencode } = await setUp(run);
-    expect(listed(opencode)).toEqual(["zeta:large"]);
+    expect(listed(opencode)).toEqual(["alpha:zeta:large"]);
+    await expectRefused(await messages(opencode, asking("zeta:large")), `no running provider offers zeta:large ${NAMED}`);
+    expect(["alpha", "zeta"].map((id) => tokensOf(run, id)!.handled)).toEqual([[], []]);
 
     writeFileSync(file, "");
-    await expect.poll(() => listed(opencode), { timeout: 30_000 }).toEqual(["zeta:large", "alpha:zeta:large", "large"]);
+    await expect.poll(() => listed(opencode), { timeout: 30_000 }).toEqual(["alpha:zeta:large", "large"]);
+    expect(await (await messages(opencode, asking("zeta:large"))).text()).toContain("served by zeta");
+    await expectRefused(await messages(opencode, asking("gone:large")), "no running provider offers gone:large: pick another model with /models");
 
-    await expectRefused(await messages(opencode, asking("zeta:large")), "zeta:large was listed for zeta:large of alpha and now means large of zeta: pick alpha:zeta:large or large with /models, then send the prompt again");
-    expect(["alpha", "zeta"].map((id) => tokensOf(run, id)!.handled)).toEqual([[], []]);
     expect(await (await messages(opencode, asking("alpha:zeta:large"))).text()).toContain("served by alpha");
     expect(await (await messages(opencode, asking("large"))).text()).toContain("served by zeta");
   }, RUN_BOUND);
 
-  it("is sent to nobody once its provider left and another offers a model of that very name", async () => {
+  it("goes on with its provider after a restart by which the other one is there", async () => {
+    const run = await started([proxyInstall(), providerInstall("alpha", "plain", { model: "zeta:large" }), providerInstall("zeta", "plain", { model: "large" })], (home) => disable(home, "zeta"));
+    const { opencode } = await setUp(run);
+    const picked = listed(opencode).find((id) => id.endsWith("zeta:large"))!;
+    expect(await (await messages(opencode, asking(picked))).text()).toContain("served by alpha");
+
+    switched(run.home, "zeta", true);
+    const again = await setUp(await replaced(run));
+
+    expect(await (await messages(again.opencode, asking(picked))).text()).toContain("served by alpha");
+  }, RUN_BOUND);
+
+  it("is no stand-in for another's of that full id, once that one left", async () => {
     const run = await started([proxyInstall(), providerInstall("alpha", "plain", { model: "small" }), providerInstall("beta", "plain", { model: "large" }), providerInstall("zeta", "plain", { model: "large" })]);
     expect(listed((await setUp(run)).opencode)).toContain("zeta:large");
     disable(run.home, "zeta");
-    const { settings_file } = run.home.installs.find(({ id }) => id === "alpha")!;
-    writeFileSync(settings_file, JSON.stringify({ ...JSON.parse(readFileSync(settings_file, "utf8")), model: "zeta:large" }));
+    setIn(run.home, "alpha", { model: "zeta:large" });
 
     const { opencode } = await setUp(await replaced(run));
 
     await expectRefused(await messages(opencode, asking("zeta:large")), "the provider zeta is switched off, so nothing serves zeta:large");
+    switched(run.home, "zeta", true);
+    await expectRefused(await messages(opencode, asking("zeta:large")), `zeta does not offer zeta:large any more: no running provider offers zeta:large ${NAMED}`);
     expect(await (await messages(opencode, asking("alpha:zeta:large"))).text()).toContain("served by alpha");
   }, RUN_BOUND);
 });

@@ -177,7 +177,7 @@ one case `/v1/models`, a lookup and a body C cannot read go upstream too, as wit
 slash and an escape in the path name the same request.
 
 **A model that two providers offer is listed for each, as `<provider>:<model>`**, and one that a single provider offers by
-its own id, unless that id begins with a provider's name and a colon. The full id always means that provider: once that one
+its own id, unless that id holds a colon. The full id always means that provider: once that one
 is gone it is refused, or goes on to what the user put behind that very model in a slot, which may be another provider's. A
 prompt for the plain id of a model two offer goes by the user's slot that holds it; with none, to the running one of them that
 served it last. With no such record, or with two slots that hold it at different providers, it is refused, naming the ids to pick from. While a provider may still answer that it offers the
@@ -223,10 +223,10 @@ decide is refused, naming the full ids. The entry has the smallest sizes of thos
 was switched off, and over a replaced host, with the sizes known last. A prompt for it is refused, naming the provider that offered it. The
 list is made anew only when the providers or their models changed: no prompt and no reading of `served.json` has OpenCode list its models.
 
-**An id keeps the meaning it was listed with first**, for as long as the process runs: one provider's model, or whoever's goes by that name.
-C reads `x:model` as the provider `x`'s once one of that name is there, though another provider offered a model called just so before. A prompt for
-such an id goes to nobody then, and the refusal names an id for each of the two models (`src/refusals.ts`), or says to start again where one has none.
-An id that already reads as a provider's when it would be listed first is not listed for anybody else, who gets the full one.
+**A listed id without a colon is what a provider calls its model, one with a colon begins with its provider** (`src/own-id.ts`). So a model
+whose own id holds a colon is listed by its full id alone, whoever else is there: `alpha:x:large`, never `x:large`, which C would read as the
+provider `x`'s once that one is there, also in a session that goes on after a restart. A prompt that names such a model by its own id all the same,
+typed by hand or from a setting, is refused, naming the full id (`src/refusals.ts`), unless a provider of that name is there, whose model it then means.
 
 What was listed is kept per plugin folder and never taken back, so it grows with every model a provider ever offered in the process.
 

@@ -192,13 +192,7 @@ export class Catalog {
     this.#listing.name(id);
   }
 
-  /** Why nobody is asked for the listed model, whatever C would do, once its id came to mean another. */
-  turned(model: string): string | undefined {
-    const turned = this.#listing.turned(model);
-    return turned === undefined ? undefined : (this.#switchedOff(this.#listing.goneBy(model), model) ?? turned);
-  }
-
-  /** C's refusal of the model, which names the provider that offered it last once that does no more. */
+  /** The refusal of the model, which names the provider that offered it last once that does no more. */
   refusalOf(model: string, message: string): string {
     const gone = this.#listing.goneBy(model);
     return gone === undefined ? message : goneText(message, gone.source.provider, model, this.#switchedOff(gone, model));
@@ -322,9 +316,8 @@ export class Catalog {
     });
     const listed = listedModels(read);
     this.#warnOfAssumedWindows(read, listed);
-    const names = read.providers.map(({ provider }) => provider);
-    this.#listing.tell(entriesOf(read, (provider) => [...this.#offers].find(([, { name }]) => name === provider)?.[0]), names);
-    return { names, catalog: read.providers, slots: read.slots, listed };
+    this.#listing.tell(entriesOf(read, (provider) => [...this.#offers].find(([, { name }]) => name === provider)?.[0]));
+    return { names: read.providers.map(({ provider }) => provider), catalog: read.providers, slots: read.slots, listed };
   }
 
   /** Logs once of each model that the window OpenCode is told is the setting's. */

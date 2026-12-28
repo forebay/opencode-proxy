@@ -128,14 +128,14 @@ function opencodeWithSessionStore(version: string, within: Scratch, store: strin
 }
 
 /**
- * The models OpenCode lists, asked for until the proxy's is among them.
+ * The models OpenCode lists, asked for until the wanted one is among them.
  * @implNote A private server answers its first list before a plugin's setup finished, so the first may lack it.
  */
-async function listedModels(version: string, within: Scratch): Promise<Ran> {
+async function listedModels(version: string, within: Scratch, wanted = MODEL_REFERENCE): Promise<Ran> {
   const until = Date.now() + LISTED_BOUND;
   for (;;) {
     const listed = await opencode(version, within, ["models"]);
-    if (listed.stdout.includes(MODEL_REFERENCE) || Date.now() > until) return listed;
+    if (listed.stdout.includes(wanted) || Date.now() > until) return listed;
   }
 }
 
@@ -350,6 +350,17 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
     expect(linesOf(asked)).toEqual(["primary"]);
   }, RUN_BOUND);
 
+  it("goes on after a restart with a session whose model's own id begins with the name of a provider that is there by then", async () => {
+    const within = await scratch({ model: "beta:large" }, { upstream: NOWHERE }, [providerInstall("beta", { model: "large" })]);
+    switchedTo(within.home, "beta", false);
+    const picked = (await listedModels(version, within, "beta:large")).stdout.split(/\r?\n/).find((line) => line.endsWith("beta:large"))!;
+    expectServed(await opencode(version, within, ["run", "--title", "resumed", "-m", picked, "say hi"]));
+
+    switchedTo(within.home, "beta", true);
+
+    expectServed(await opencode(version, within, ["run", "--continue", "say more"]));
+  }, RUN_BOUND);
+
   it("goes on after a restart with a session whose model another provider offers by then too, and asks the one that served it", async () => {
     const within = await scratch({}, { upstream: NOWHERE }, [providerInstall("beta", { model: "other-model" })]);
     expectServed(await opencode(version, within, ["run", "--title", "resumed", "-m", MODEL_REFERENCE, "say hi"]));
@@ -363,7 +374,7 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
 
   describe.runIf(process.platform === "linux")("in its terminal", () => {
     /** Sends the first prompt after `changed`, once what OpenCode lists had the time to follow it, and answers what came of it. */
-    async function promptedAfter(within: Scratch, changed: () => void, model = MODEL): Promise<{ asked: string[]; written: string }> {
+    async function promptedAfter(within: Scratch, changed: () => void, shown = MODEL): Promise<{ asked: string[]; written: string }> {
       const own = await ownProvider();
       const configDirectory = configDirectoryOf(within.home.base);
       const asked = join(within.opencode, "asked.log");
@@ -374,8 +385,8 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
         expect((await opencode(version, within, ["run", "--title", "before", "-m", "own/m", "say hi"])).stdout).toContain(OWN_ANSWER);
         terminal = await openedTerminal(opencodeBinary(version), within.project, within.env);
         await terminal.picked("own");
-        await terminal.picked(model);
-        expect(terminal.written()).toMatch(new RegExp(`Build ${model} forebay(?!.*Build m own)`));
+        await terminal.picked(shown);
+        expect(terminal.written()).toMatch(new RegExp(`Build ${shown.replace(/[()]/g, "\\$&")} forebay(?!.*Build m own)`));
         changed();
         await new Promise((resolve) => setTimeout(resolve, CHANGE_SHOWN_MILLISECONDS));
         await terminal.prompted("say hi", () => linesOf(asked).length > 1);
@@ -414,15 +425,14 @@ describe.each(OPENCODE_VERSIONS)("opencode-proxy inside OpenCode %s, whose own s
       expect(written).toContain(`pick alpha:${MODEL} or beta:`);
     }, RUN_BOUND);
 
-    it("asks nobody for a picked id once the provider it begins with the name of comes, but says so, also after another vendor's was used", async () => {
+    it("goes on with a picked model whose own id has a colon once the provider that begins with comes, also after another vendor's was used", async () => {
       const answers = join(root!.base, `named-${version}`);
       const within = await scratch({ model: "beta:large" }, {}, [providerInstall("beta", { model: "large", answersOnce: answers })]);
 
-      const { asked, written } = await promptedAfter(within, () => writeFileSync(answers, ""), "beta:large");
+      const { asked, written } = await promptedAfter(within, () => writeFileSync(answers, ""), "beta:large (alpha)");
 
-      expect(new Set(asked)).toEqual(new Set(["forebay/beta:large"]));
-      expect(written).not.toContain("served by");
-      expect(written).toContain("beta:large was listed for beta:large of alpha");
+      expect(new Set(asked)).toEqual(new Set(["forebay/alpha:beta:large"]));
+      expect(written).toContain("served by alpha");
     }, RUN_BOUND);
 
     it("asks no other than the picked model once its only provider is gone, but says who is missing, also after another vendor's was used", async () => {

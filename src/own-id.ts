@@ -20,9 +20,17 @@ export function fullId({ provider, model }: ModelSource): string {
   return `${provider}:${model}`;
 }
 
-/** Whether an entry is listed by what its provider calls the model, so that it means whoever offers that. */
-export function isOwnId({ id, source }: Entry): boolean {
-  return id === source.model;
+export function byFullId(entry: Entry): Entry {
+  return { ...entry, id: fullId(entry.source), name: `${entry.stated} (${entry.source.provider})` };
+}
+
+/**
+ * The entry by an id that stays its model's whoever else comes: one without a colon is what a provider calls it, one with a colon a full id.
+ * @implNote C reads an id that begins with a provider's name and a colon as that provider's, so a model's own id with a colon would
+ * come to mean another model once such a provider is there.
+ */
+export function unambiguous(entry: Entry): Entry {
+  return entry.id.includes(":") ? byFullId(entry) : entry;
 }
 
 /** The smallest of the sizes that are known, 0 when none is. */
@@ -42,9 +50,9 @@ function byOwnId(id: string, offered: readonly Entry[]): Entry {
   return { ...least, id, name: `${least.stated} (${SEVERAL})`, has_context: context > 0 ? 1 : 0, context, has_output: output > 0 ? 1 : 0, output };
 }
 
-/** The models that are listed for each of their providers only, by their own ids. */
+/** The models that are listed for each of their providers only, by their own ids, but for one with a colon. */
 export function ownIdsOf(entries: readonly Entry[]): readonly Entry[] {
   const listed = new Set(entries.map(({ id }) => id));
-  const contested = [...Map.groupBy(entries, ({ source }) => source.model)].filter(([id]) => !listed.has(id));
+  const contested = [...Map.groupBy(entries, ({ source }) => source.model)].filter(([id]) => !listed.has(id) && !id.includes(":"));
   return contested.map(([id, offered]) => byOwnId(id, offered));
 }
