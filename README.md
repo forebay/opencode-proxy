@@ -126,7 +126,7 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   C names when it fails after bytes went out; the stream is freed through the provider's `release_stream` when it
   offers one, OpenCode cancelling the request included.
 - `src/outlet.ts`: the Response a request answers, whole or streamed, and the caller going away.
-- `src/pass-through.ts`: `routing.pass_through` and `reply_headers`, the answer reported rewritten since `fetch`
+- `src/pass-through.ts`: the bytes `anthropic.own_service_body` answers, `routing.pass_through` and `reply_headers`, the answer reported rewritten since `fetch`
   decodes a compressed body itself, and `routing.failure` for an unreachable upstream.
 - `src/catalog.ts`: the providers' models, kept by forebay-library's catalog object; it performs the asks and sets the
   timers C names and parks each request that waits on the round C names. A listing waits for an open round; any other
@@ -134,6 +134,11 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   models changed, which asks OpenCode to `reload` its providers, since OpenCode's server runs for days. It reports a
   provider that joins or leaves at once, so one that comes and goes between two requests counts too. An answer
   refused on its way into C, or by it, counts as failed, so the provider is asked again after the usual pause.
+- `src/one-at-a-time.ts`: has C keep something in a file by one call at a time, since each takes one of the few workers that every
+  request needs too, for seconds while another program holds the file; it tells the log once what went wrong,
+  and a stop waits for it no longer than it is told to.
+- `src/served-record.ts`: C's record of who served each model last, handed to every step and kept by `routing.keep_servers`. Both files
+  are those of claude-code-proxy.
 - `src/settings.ts`: each setting whole through `weivel.config`'s `get_tree`.
 - `src/zone.ts`: the machine's zone offset and its en-US and en-GB short names at an instant, from `Intl`; C chooses
   the name a reset is given in.
@@ -175,9 +180,71 @@ body and every other write; a map that cannot be read makes all of them a 503 sa
 one case `/v1/models`, a lookup and a body C cannot read go upstream too, as without the proxy. A doubled or trailing
 slash and an escape in the path name the same request.
 
-Of two providers that offer a model the user mapped to neither, the first in order serves it, but until it has answered
-which models it serves the other does. The log says once when a model moves (`beta served ..., which alpha served
-before`); a slot in the model map keeps it at one.
+**A model that two providers offer is listed for each, as `<provider>:<model>`**, and one that a single provider offers by
+its own id, unless that id holds a colon. The full id always means that provider: once that one
+is gone it is refused, or goes on to what the user put behind that very model in a slot, which may be another provider's. A
+prompt for the plain id of a model two offer goes by the user's slot that holds it; with none, to the running one of them that
+served it last. With no such record, or with two slots that hold it at different providers, it is refused, naming the ids to pick from. While a provider may still answer that it offers the
+model too, a plain id no slot holds waits for one round and is then refused, saying to try again, since OpenCode takes no id it does not list, unless the one that offers it
+served it last; past a provider
+that failed or is silent it is served, which the log and a line before the answer say.
+
+**A plain id stays with the provider that served it**, also after a restart: which one that was stands in `served.json` in the
+plugin's own folder. While that provider is down or silent the prompt is refused, naming it and the one that offers the model
+too, rather than sent to somebody the user did not choose. Once the user switched it off or removed it, or it offers the model
+no more, the other one serves, which the log says once (`beta serves ..., which alpha served before`) and a line before the answer.
+C holds who served each model last in memory: read once at the start and again after each request, by one call at a time that no request
+waits for. So what another running OpenCode wrote counts here from the prompt after the next one at the latest, or later while another
+program holds the file; what this one learned itself counts at once. Of two choices the newer one stays in the file, whoever writes last;
+a time more than ten minutes ahead counts as unknown. **Until the file was read once, a prompt whose
+provider depends on it has it read again and waits for that, two seconds at most**, which C asks for by a step of its own: more than one
+provider offers the model, or one does and the session has another that the user did not switch off. It then goes on as with an empty record, which the log
+says once. After three such waits in vain a prompt waits a tenth of a second at most, enough for a file that can be opened again. What such a prompt chose never replaces a choice the
+file turns out to hold. A stop tries a write that failed last once more and waits three seconds at most for the file; what is not written
+by then is lost.
+
+**The line stands before the first answer of each session**, once for each model and provider, since OpenCode's plugin interface
+has no message to show a user of the desktop app: a toast belongs to a plugin of the terminal. An answer no user reads carries
+none, that is a title, a summary or a session an agent began, which `session.get` tells, so a loader's entry has to hand that on.
+OpenCode has two seconds to say so; without an answer nobody is told, which the log says.
+It is taken off what this proxy sends later, to a provider and upstream, so no model behind it reads it. A session that goes on past
+the proxy keeps the line, and the model reads it there: one whose user switches to a model of another provider of OpenCode. The
+conversations inside a batch are sent as they came too. A block of the assistant that is exactly such a line is taken off too, whoever wrote it. When this
+process starts again, a session may be told of the doubt again, not of the change.
+
+**A provider's thinking reaches OpenCode with a marked signature**, `forebay:` before its own, and alone where the provider signed
+nothing. The provider gets it back without the mark, and what it did not sign with an empty signature. What goes upstream in a
+session without a provider goes without the marked thinking, which a service that signs its own would refuse. Thinking without the mark
+goes there as it came, as an `upstream` may be a service whose models sign nothing; a block of a provider's that broke off before it
+ended, unsigned, is such a one too. Thinking with a signature and no mark is another service's, so no provider gets it.
+
+**The plain id of a model that several providers offer is always listed beside the full ones**, and its name says `(choose a provider)`
+(`src/own-id.ts`). For an id it does not list OpenCode never asks the proxy: `run` ends with `Model unavailable`, and a window silently takes
+another model, also one of another vendor (observed with 2.5.1 and 2.6.6, `test/opencode.test.ts`). A prompt for a plain id that nobody can
+decide is refused, naming the full ids. The entry has the smallest sizes of those that offer the model, as each of them may come to answer.
+
+**An id that was listed once stays listed until the process ends** (`src/listing.ts`), also when its last provider was signed out, crashed or
+was switched off, and over a replaced host, with the sizes known last. A prompt for it is refused, naming the provider that offered it. The
+list is made anew only when the providers or their models changed: no prompt and no reading of `served.json` has OpenCode list its models.
+
+**A listed id without a colon is what a provider calls its model, one with a colon begins with its provider** (`src/own-id.ts`). So a model
+whose own id holds a colon is listed by its full id alone, whoever else is there: `alpha:x:large`, never `x:large`, which C would read as the
+provider `x`'s once that one is there, also in a session that goes on after a restart. A prompt that names such a model by its own id all the same,
+typed by hand or from a setting, is refused, naming the full id (`src/refusals.ts`), unless a provider of that name is there, whose model it then means.
+
+**The name of a slot goes before all that.** One with a colon in `routing.modelMap` is listed under that very name as long as somebody offers a model
+of its list, and answered by what the user put there, also while a provider is there that it begins with the name of. Once listed it
+stays, as every other id; without the slot a prompt for it is refused, saying so, rather than sent to whoever's model is called so.
+
+What was listed is kept per plugin folder and never taken back, so it grows with every model a provider ever offered in the process.
+
+**The full id that OpenCode is configured for is listed also while one provider alone offers the model**. `setup` reads it through
+`model.transform`, which a loader's entry has to hand on, and which tells of it only where the front door is set up after OpenCode loaded its
+other plugins (observed with 2.5.1 and 2.6.6, `test/opencode.test.ts`). Such an entry may list the id itself before the front door is up, but knows no sizes and
+lets a prompt wait for a provider that lists it, about ten seconds. A full id that only an agent or a session names is the entry's to list.
+
+**What was listed in an earlier process is not**, so without a loader's entry, which lists it by itself, a new window opens on another model the user
+used, also one of another vendor, while the provider of ours is not there.
 
 ## What changes while OpenCode runs
 
