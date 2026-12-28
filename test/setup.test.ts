@@ -120,6 +120,13 @@ function setIn(home: Home, id: string, changed: Record<string, unknown>): void {
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...changed }));
 }
 
+/** Writes the map by hand, as an editor would, past the check a set makes. */
+function store(home: Home, modelMap: unknown): void {
+  const file = home.installs.find(({ id }) => id === "opencode-proxy")!.settings_file;
+  const stored = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...stored, routing: { ...stored.routing, modelMap } }));
+}
+
 /** Stops the host and starts another inside the same process, as a loader's entry does. */
 async function replaced(run: Running): Promise<Running> {
   await run.host.stop();
@@ -1125,6 +1132,59 @@ describe("a model whose own id holds a colon", () => {
   }, RUN_BOUND);
 });
 
+describe("a slot of the user's whose name holds a colon", () => {
+  const SLOT = "zeta:large";
+  const listed = (opencode: FakeOpencode): unknown[] => opencode.registered().models.map(({ id, name, limit }) => [id, name, limit.context]);
+  const answer = async (opencode: FakeOpencode, id = SLOT): Promise<string> => (await messages(opencode, asking(id))).text();
+  const OF_SLOT = [SLOT, `${SLOT} (routing.modelMap)`, 32_000];
+  const GONE = `the slot ${SLOT} is no more in routing.modelMap, so nothing serves ${SLOT}: put it back, or pick`;
+
+  function opened(others: readonly Install[], modelMap: unknown = { [SLOT]: [{ provider: "beta", model: "small" }] }): Promise<Running> {
+    return started([proxyInstall({ routing: { modelMap } }), providerInstall("beta", "plain", { model: "small", context: "32000" }), ...others]);
+  }
+
+  it.each<[string, () => Install[]]>([
+    ["while nobody else is there", () => []],
+    ["while a provider calls its model so", () => [providerInstall("alpha", "plain", { model: SLOT })]],
+    ["while the provider is there that it begins with the name of", () => [providerInstall("zeta", "plain", { model: "large" })]],
+    ["while two offer the model of that full id", () => [providerInstall("alpha", "plain", { model: "large" }), providerInstall("zeta", "plain", { model: "large" })]],
+  ])("is listed by its name and answered by what the user put there %s, and by nobody once it was taken away", async (_when, installs) => {
+    const others = installs();
+    const run = await opened(others);
+    const { opencode } = await setUp(run);
+    expect(listed(opencode)).toContainEqual(OF_SLOT);
+    expect(await answer(opencode)).toContain("served by beta");
+
+    store(run.home, {});
+
+    const isAlphas = others.some(({ settings }) => settings.model === SLOT);
+    await expectRefused(await messages(opencode, asking(SLOT)), `${GONE} ${isAlphas ? `alpha:${SLOT}` : "another model"} with /models`);
+    expect(listed(opencode)).toContainEqual(OF_SLOT);
+    store(run.home, { [SLOT]: [{ provider: "beta", model: "small" }] });
+    expect(await answer(opencode)).toContain("served by beta");
+  }, RUN_BOUND);
+
+  it("is listed once the user makes it, and not while nobody offers a model of it, nor is one without a colon", async () => {
+    const run = await opened([], { [SLOT]: [{ provider: "beta", model: "gone" }], fast: [{ provider: "beta", model: "small" }] });
+    const { opencode } = await setUp(run);
+    expect(listed(opencode)).toEqual([["small", "small", 32_000]]);
+
+    store(run.home, { [SLOT]: [{ provider: "beta", model: "small" }] });
+
+    await expect.poll(() => listed(opencode), { timeout: 10_000 }).toContainEqual(OF_SLOT);
+  }, RUN_BOUND);
+
+  it("is refused with what is wrong with the map while that cannot be read", async () => {
+    const run = await opened([]);
+    expect(await answer((await setUp(run)).opencode)).toContain("served by beta");
+    store(run.home, { [SLOT]: { provider: "beta", model: "small" } });
+
+    const { opencode } = await setUp(await replaced(run));
+
+    await expectRefused(await messages(opencode, asking(SLOT)), "no request is routed");
+  }, RUN_BOUND);
+});
+
 describe("the model OpenCode is configured for", () => {
   const SIZES = { context: "1000000", output: "64000" };
   const listed = ({ opencode }: Folder): unknown[] => opencode.registered().models.map(({ id, name, limit }) => [id, name, limit.context]);
@@ -1285,13 +1345,6 @@ describe("the model map the user changes while OpenCode runs", () => {
   async function both(chain: object[], alpha = "plain"): Promise<{ run: Running; opencode: FakeOpencode }> {
     const run = await started([proxyInstall({ routing: { modelMap: { [MODEL]: chain } } }), providerInstall("alpha", alpha, { context: "1000000", output: "64000" }), providerInstall("beta", "plain", { model: SMALL, context: "32000", output: "8000" })]);
     return { run, opencode: (await setUp(run)).opencode };
-  }
-
-  /** Writes the map by hand, as an editor would, past the check a set makes. */
-  function store(home: Home, modelMap: unknown): void {
-    const file = home.installs.find(({ id }) => id === "opencode-proxy")!.settings_file;
-    const stored = JSON.parse(readFileSync(file, "utf8"));
-    writeFileSync(file, JSON.stringify({ ...stored, routing: { ...stored.routing, modelMap } }));
   }
 
   function limitOf(opencode: FakeOpencode): unknown {

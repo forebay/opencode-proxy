@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { messageOf } from "./error-message.js";
 import { Listing } from "./listing.js";
-import type { Entry } from "./own-id.js";
-import { goneText, switchedOffText } from "./refusals.js";
+import { slotEntriesOf, type Entry } from "./own-id.js";
+import { goneText, misnamedText, switchedOffText } from "./refusals.js";
 import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogReadAnswer, CatalogTimer, Handle, LogLine, Connector, ModelSource, Routing, RoutingEnums, RoutingProfile, Slot, Pair } from "./services.js";
 
 /** What routing reads of the providers as the catalog stands. */
@@ -192,6 +192,11 @@ export class Catalog {
     this.#listing.name(id);
   }
 
+  /** Why nobody is asked for the model by this id, whatever C would do; undefined where C is to say. */
+  misnamed(id: string, { catalog, slots }: Snapshot): string | undefined {
+    return misnamedText(id, catalog, slots, this.#listing.isSlot(id));
+  }
+
   /** The refusal of the model, which names the provider that offered it last once that does no more. */
   refusalOf(model: string, message: string): string {
     const gone = this.#listing.goneBy(model);
@@ -316,7 +321,8 @@ export class Catalog {
     });
     const listed = listedModels(read);
     this.#warnOfAssumedWindows(read, listed);
-    this.#listing.tell(entriesOf(read, (provider) => [...this.#offers].find(([, { name }]) => name === provider)?.[0]));
+    const entries = entriesOf(read, (provider) => [...this.#offers].find(([, { name }]) => name === provider)?.[0]);
+    this.#listing.tell(entries, slotEntriesOf(read.slots, entries));
     return { names: read.providers.map(({ provider }) => provider), catalog: read.providers, slots: read.slots, listed };
   }
 

@@ -228,6 +228,10 @@ whose own id holds a colon is listed by its full id alone, whoever else is there
 provider `x`'s once that one is there, also in a session that goes on after a restart. A prompt that names such a model by its own id all the same,
 typed by hand or from a setting, is refused, naming the full id (`src/refusals.ts`), unless a provider of that name is there, whose model it then means.
 
+**The name of a slot goes before all that.** One with a colon in `routing.modelMap` is listed under that very name as long as somebody offers a model
+of its list, and answered by what the user put there, also while a provider is there that it begins with the name of. Once listed it
+stays, as every other id; without the slot a prompt for it is refused, saying so, rather than sent to whoever's model is called so.
+
 What was listed is kept per plugin folder and never taken back, so it grows with every model a provider ever offered in the process.
 
 **The full id that OpenCode is configured for is listed also while one provider alone offers the model**. `setup` reads it through

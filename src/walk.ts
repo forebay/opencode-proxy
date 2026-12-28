@@ -1,7 +1,7 @@
 import { AnswererTold, type Answerers, type Reader } from "./answerers.js";
 import type { Catalog, Snapshot } from "./catalog.js";
 import { messageOf, UNKNOWN_ANSWER } from "./error-message.js";
-import { misnamedText, PICK_MODEL } from "./refusals.js";
+import { PICK_MODEL } from "./refusals.js";
 import { Relay, released } from "./relay.js";
 import type { Anthropic, CatalogModel, Enums, Handle, LogLine, Pair, Connector, ConnectorHandleAnswer, Report, Routing, SessionPlan, StepAnswer, StepArgument } from "./services.js";
 import type { ServedRecord } from "./served-record.js";
@@ -86,7 +86,7 @@ function refusing(message: string, { routing }: Enums): StepAnswer {
 
 async function stepped(exchange: Exchange, walk?: Handle, report?: Report): Promise<StepAnswer> {
   const { model } = exchange.request;
-  const misnamed = model === null || exchange.hasCalled ? undefined : misnamedText(model, exchange.snapshot.catalog);
+  const misnamed = model === null || exchange.hasCalled ? undefined : exchange.walker.catalog.misnamed(model, exchange.snapshot);
   if (misnamed !== undefined) return refusing(misnamed, exchange.walker.enums);
   const answer = await exchange.walker.routing.step({ argument: argumentOf(exchange, walk, report) });
   exchange.walker.writeLog(answer.log);

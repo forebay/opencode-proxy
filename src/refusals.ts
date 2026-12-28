@@ -1,5 +1,5 @@
-import { fullId } from "./own-id.js";
-import type { CatalogProvider } from "./services.js";
+import { fullId, MODEL_MAP, namesASlot } from "./own-id.js";
+import type { CatalogProvider, Slot } from "./services.js";
 
 /** With what the user picks another model in OpenCode, which goes on asking for the picked one. */
 export const PICK_MODEL = "/models";
@@ -8,16 +8,22 @@ const NOBODY_OFFERS = "no running provider offers ";
 /** How C's refusals begin that blame no provider by its name. */
 const BLAMES_NOBODY = [NOBODY_OFFERS, "the provider this session had is not running"];
 
+/** The slot C holds while the map cannot be read, which it then says to every prompt. */
+const UNREADABLE_SLOT = "$routing.unreadable";
+
 /**
- * Why nobody is asked for an id that no provider's name begins, though somebody calls a model just so; undefined where C is to say.
+ * Why nobody is asked for an id with a colon that names a slot no more, or that no provider's name begins, though somebody calls a
+ * model just so; undefined where C is to say.
  * @implNote That model is listed by its full id alone. Were it served by this one, it would stand in for another provider's that left,
  * and give way to that one's once it comes.
  */
-export function misnamedText(id: string, providers: readonly CatalogProvider[]): string | undefined {
-  if (!id.includes(":") || providers.some(({ provider }) => id.startsWith(`${provider}:`))) return undefined;
+export function misnamedText(id: string, providers: readonly CatalogProvider[], slots: readonly Slot[], wasSlot: boolean): string | undefined {
+  if (!id.includes(":") || namesASlot(id, slots) || namesASlot(UNREADABLE_SLOT, slots)) return undefined;
+  if (!wasSlot && providers.some(({ provider }) => id.startsWith(`${provider}:`))) return undefined;
   const offering = providers.filter(({ models }) => models?.some((model) => model.id === id));
-  if (offering.length === 0) return undefined;
+  if (offering.length === 0 && !wasSlot) return undefined;
   const picks = offering.map(({ provider }) => fullId({ provider, model: id })).join(" or ");
+  if (wasSlot) return `the slot ${id} is no more in ${MODEL_MAP}, so nothing serves ${id}: put it back, or pick ${picks || "another model"} with ${PICK_MODEL}`;
   return `${NOBODY_OFFERS}${id} under that id: pick ${picks} with ${PICK_MODEL}, then send the prompt again`;
 }
 
