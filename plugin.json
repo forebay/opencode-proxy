@@ -1,7 +1,7 @@
 {
   "importName": "opencode-proxy",
   "id": "opencode-proxy",
-  "version": "4.0.2",
+  "version": "5.0.0",
   "language": "typescript",
   "contracts": {
     "weivel.typescript": 1,
@@ -11,6 +11,7 @@
     "spisor.session": 1,
     "weivel.config": 1,
     "weivel.log": 1,
+    "weivel.paths": 1,
     "forebay.connector": 1
   },
   "entry": "dist/plugin.js",
@@ -33,7 +34,8 @@
       {"id": "anthropic", "optional": false},
       {"id": "spisor.session", "optional": false},
       {"id": "weivel.config", "optional": false},
-      {"id": "weivel.log", "optional": false}
+      {"id": "weivel.log", "optional": false},
+      {"id": "weivel.paths", "optional": false}
     ]
   },
   "frontDoor": {},

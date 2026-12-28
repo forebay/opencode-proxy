@@ -1,8 +1,9 @@
+import type { Reader } from "./answerers.js";
 import { messageOf } from "./error-message.js";
 import { answered, isBare, type Proxy } from "./fetch.js";
-import type { ModelInfo, OpencodeContext } from "./opencode.js";
+import type { HttpRequestEvent, ModelInfo, OpencodeContext, Registration } from "./opencode.js";
 import { HEARD_EVENTS, RunningRequests } from "./running-requests.js";
-import type { CatalogModel } from "./services.js";
+import { takesImages, type Entry } from "./own-id.js";
 
 /** OpenCode's own client for a host that speaks the wire `anthropic` decodes. */
 const ANTHROPIC_CLIENT = "@opencode/ai/providers/anthropic-compatible";
@@ -12,6 +13,9 @@ const ANTHROPIC_CLIENT = "@opencode/ai/providers/anthropic-compatible";
  * and effort in the middle of a conversation, and a thinking block binding.
  */
 const ANTHROPIC_ONLY = { supportsSystemUpdates: false, supportsEffortUpdates: false, supportsThinkingBlockBinding: false };
+
+/** How long an answer waits for OpenCode to say whose it is. */
+const SESSION_MILLISECONDS = 2000;
 
 /** Settles `finished` once no request that ran at the unload runs any more; it is missing when none ran. */
 export interface Unloaded {
@@ -46,12 +50,8 @@ function familyOf(id: string): string | undefined {
   return id.startsWith("claude-") ? "claude" : undefined;
 }
 
-function takesImages({ has_takes, takes }: CatalogModel): boolean {
-  return has_takes === 1 && (takes ?? []).includes("image");
-}
-
-function modelOf(entry: CatalogModel, providerID: string): ModelInfo {
-  const family = familyOf(entry.id);
+function modelOf(entry: Entry, providerID: string): ModelInfo {
+  const family = familyOf(entry.source.model);
   return {
     id: entry.id,
     modelID: entry.id,
@@ -67,6 +67,42 @@ function modelOf(entry: CatalogModel, providerID: string): ModelInfo {
     enabled: true,
     limit: { context: entry.has_context === 1 ? entry.context! : 0, output: entry.has_output === 1 ? entry.output! : 0 },
   };
+}
+
+/** Has the list hold the model of `providerID` that OpenCode is configured for by the id it is configured by. */
+function followConfigured({ catalog }: Proxy, context: OpencodeContext, providerID: string): Promise<Registration> {
+  return context.model.transform((editor) => {
+    const configured = editor.default.get();
+    if (configured?.providerID === providerID) catalog.name(configured.modelID);
+  });
+}
+
+/** What `asked` settles to, failing once it took too long. */
+async function inTime<Answer>(asked: Promise<Answer>): Promise<Answer> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`it did not say within ${SESSION_MILLISECONDS} ms`)), SESSION_MILLISECONDS);
+  });
+  try {
+    return await Promise.race([asked, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The session whose user reads the answer, none for an answer that OpenCode or an agent works on.
+ * @implNote One OpenCode cannot tell of may be an agent's, whose caller would take the line for a part of the answer.
+ */
+async function readerOf(proxy: Proxy, context: OpencodeContext, { sessionID, kind }: HttpRequestEvent): Promise<Reader | undefined> {
+  if (kind !== "primary") return undefined;
+  try {
+    const { parentID } = await inTime(context.session.get({ sessionID }));
+    return parentID === undefined || parentID === null ? { id: sessionID } : undefined;
+  } catch (error) {
+    proxy.warn(`OpenCode cannot tell whose session ${sessionID} is, so its user is told of no change of provider: ${messageOf(error)}`);
+    return undefined;
+  }
 }
 
 /** Ends the requests OpenCode stopped waiting for, until `signal` aborts. */
@@ -91,15 +127,18 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
   const setup = async (context: OpencodeContext): Promise<() => Promise<Unloaded>> => {
     await proxy.catalog.current();
     const unloaded = new AbortController();
-    const provider = await context.provider.transform((editor) => editor.add({ info, models: proxy.catalog.entries.map((entry) => modelOf(entry, providerID)) }));
-    const stopListening = proxy.catalog.onChange(() => {
+    const reload = (): void => {
+      if (unloaded.signal.aborted) return;
       context.provider.reload().catch((error: unknown) => proxy.warn(`OpenCode still lists the earlier models: ${messageOf(error)}`));
-    });
+    };
+    const stopListening = proxy.catalog.onChange(() => setImmediate(reload));
+    const configured = await followConfigured(proxy, context, providerID);
+    const provider = await context.provider.transform((editor) => editor.add({ info, models: proxy.catalog.entries.map((entry) => modelOf(entry, providerID)) }));
     const requests = await context.session.hook(
       "http.request",
       async (event) => {
         if (event.response !== undefined) return;
-        event.response = await running.during(event, (signal) => answered(proxy, event.request, signal));
+        event.response = await running.during(event, (signal) => answered(proxy, event.request, signal, () => readerOf(proxy, context, event)));
       },
       { providerID },
     );
@@ -108,6 +147,7 @@ export function setupOf(proxy: Proxy): OpencodePlugin {
       unloaded.abort();
       stopListening();
       await requests.dispose();
+      await configured.dispose();
       await provider.dispose();
       const finished = running.settled();
       return finished === undefined ? {} : { finished };

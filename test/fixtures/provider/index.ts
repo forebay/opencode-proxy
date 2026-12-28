@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { offer, withdraw } from "../withdrawn.js";
 
 interface SettingAnswer {
@@ -45,6 +45,8 @@ interface Probe {
   /** The token of every `handle` call, in the order they came. */
   readonly handled: bigint[];
   readonly handledModels: string[];
+  /** The conversation the last call carried, as JSON. */
+  lastMessages?: string;
   /** The account each call was to be served on, null for one that left the pick to the provider. */
   readonly handledAccounts: (string | null)[];
   /** The `max_tokens` every `handle` call carried, null for none. */
@@ -113,6 +115,21 @@ function streamed(model: string, text: string): object[] {
   ];
 }
 
+/** An answer that thinks without a signature, as of a model that signs nothing. */
+function thought(model: string, text: string): object[] {
+  const [start, , , , ...end] = streamed(model, text);
+  return [
+    start!,
+    { kind: 2, index: 0, block_kind: 5 },
+    { kind: 4, index: 0, text: "let me see" },
+    { kind: 7, index: 0 },
+    { kind: 2, index: 1, block_kind: 1 },
+    { kind: 3, index: 1, text },
+    { kind: 7, index: 1 },
+    ...end,
+  ];
+}
+
 /** A reply of ten words, whose last tells that it came whole. */
 function paced(model: string): object[] {
   const [start, block, , ...end] = streamed(model, "");
@@ -168,6 +185,11 @@ function handled(mode: string, name: string, request: { model: string; stream?: 
   }
   if (mode === "briefly-limited") return { kind: FAILURE, failure: { status: 429, headers: [{ name: "retry-after", value: "1" }], body: `{"limited":"${name}"}` } };
   if (/^\d{3}$/.test(mode)) return { kind: FAILURE, failure: { status: Number(mode), headers: [], body: `{"failed":"${name}"}` } };
+  if (mode === "thinks") {
+    const content = [{ kind: 5, text: "let me see" }, { kind: 1, text: `served by ${name}` }];
+    return { kind: RESPONSE, response: { id: "msg_test", model: request.model, stop_reason: "end_turn", content } };
+  }
+  if (mode === "thinks-in-a-stream") return stream(thought(request.model, `streamed by ${name}`), undefined);
   if (mode === "stream") return stream(streamed(request.model, `streamed by ${name}`), undefined);
   if (mode === "stream-fails-first") return stream([], `${name} broke before its first event`);
   if (mode === "hang") return stream(streamed(request.model, "first").slice(0, 3), undefined, 500);
@@ -229,6 +251,8 @@ export default {
     const limits = { ...(window === undefined ? {} : { has_context: 1, context: Number(window) }), ...(output === undefined ? {} : { has_output: 1, output: Number(output) }) };
     /** Its accounts, from a setting such as `one=429,two=plain`, each answering in its own mode. */
     const accounts = accountsIn(await optionalText(config, "accounts"));
+    /** The file without which it says nothing of its models, so that a test outside OpenCode has it come. */
+    const answersOnce = await optionalText(config, "answersOnce");
     let offered: readonly string[] | undefined;
     const probe: Probe = { join: () => offer(implementation), leave: () => withdraw(implementation), turn: (now) => (mode = now), offer: (models) => (offered = models), released: 0, releasedWhileReading: 0, asks: 0, handled: [], handledAccounts: [], handledModels: [], cancelled: [], handledMaxTokens: [] };
     const record = await optionalText(config, "record");
@@ -253,6 +277,7 @@ export default {
         if (mode === "models-refused") throw new Error(`${name}\u0000broke`);
         const delay = first && firstAskDelay > 0 ? firstAskDelay : modelsDelay;
         if (delay > 0) await waited(delay);
+        while (answersOnce !== undefined && !existsSync(answersOnce)) await waited(100);
         const id = first ? firstAskModel : model;
         const models = asks < emptyUntilAsk ? [] : (offered ?? [id]).map((one) => ({ id: one, name: one, ...limits }));
         return { provider: answeredName, models, has_ranking: 0, default_model: model, asked_headers: ["x-opencode-session"] };
@@ -261,6 +286,7 @@ export default {
         const { request, token } = input.argument;
         probe.handled.push(token);
         probe.handledModels.push(request.model);
+        probe.lastMessages = jsonOf(request.messages);
         probe.handledAccounts.push(input.argument.account ?? null);
         recorded(`handled ${token}`);
         probe.handledMaxTokens.push(request.has_max_tokens === 1 ? request.max_tokens ?? null : null);

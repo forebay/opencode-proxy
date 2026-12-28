@@ -1,6 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { messageOf } from "./error-message.js";
-import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogReadAnswer, CatalogTimer, Handle, LogLine, Connector, Routing, RoutingEnums, RoutingProfile, Slot, Pair } from "./services.js";
+import { Listing } from "./listing.js";
+import { slotEntriesOf, type Entry } from "./own-id.js";
+import { goneText, misnamedText, switchedOffText } from "./refusals.js";
+import type { CatalogEventAnswer, CatalogEventArgument, CatalogModel, CatalogProvider, CatalogReadAnswer, CatalogTimer, Handle, LogLine, Connector, ModelSource, Routing, RoutingEnums, RoutingProfile, Slot, Pair } from "./services.js";
 
 /** What routing reads of the providers as the catalog stands. */
 export interface Snapshot {
@@ -23,6 +26,10 @@ export interface CatalogOptions {
   readonly pluginOf: (connector: Connector) => string | undefined;
   /** The plugins the user switched off by now. */
   readonly switchedOff: () => Promise<ReadonlySet<string>>;
+  /** What OpenCode was told of so far, by id, which is added to. */
+  readonly listed: Map<string, Entry>;
+  /** What opens the interface, as a refusal tells it. */
+  readonly interfaceCommand: string;
   readonly writeLog: (lines: readonly LogLine[]) => void;
   readonly now: () => number;
 }
@@ -52,20 +59,32 @@ function timerKey(kind: number, round: number): string {
   return `${kind}:${round}`;
 }
 
-/** Each model as the first provider that offers it stated it, by its id, as C's entries take the first. */
-function statedModels(providers: readonly CatalogProvider[]): Map<string, CatalogModel> {
-  const stated = new Map<string, CatalogModel>();
-  for (const model of providers.flatMap(({ models }) => models ?? [])) if (!stated.has(model.id)) stated.set(model.id, model);
-  return stated;
+/** The models as their providers stated them: of two plugins that go by one name, the first that offers it, as C's entries take it. */
+function statedModels(providers: readonly CatalogProvider[]): (source: ModelSource) => CatalogModel | undefined {
+  const stated = new Map<string, Map<string, CatalogModel>>();
+  for (const { provider, models } of providers) {
+    const named = stated.get(provider) ?? new Map<string, CatalogModel>();
+    for (const model of models ?? []) if (!named.has(model.id)) named.set(model.id, model);
+    stated.set(provider, named);
+  }
+  return ({ provider, model }) => stated.get(provider)?.get(model);
 }
 
 /** C's entries as a listing tells them, a size its provider did not state left out, since C fills in the settings'. */
-function listedModels(entries: readonly CatalogModel[], stated: ReadonlyMap<string, CatalogModel>): CatalogModel[] {
-  return entries.map((entry) => ({
-    ...entry,
-    has_context: Number(stated.get(entry.id)?.context) > 0 ? 1 : 0,
-    has_output: stated.get(entry.id)?.has_output === 1 ? 1 : 0,
-  }));
+function listedModels({ entries, entry_sources, providers }: CatalogReadAnswer): CatalogModel[] {
+  const statedBy = statedModels(providers);
+  return entries.map((entry, index) => {
+    const stated = statedBy(entry_sources[index]!);
+    return { ...entry, has_context: Number(stated?.context) > 0 ? 1 : 0, has_output: stated?.has_output === 1 ? 1 : 0 };
+  });
+}
+
+function entriesOf({ served_entries, entry_sources, providers }: CatalogReadAnswer, pluginOf: (provider: string) => string | undefined): Entry[] {
+  const statedBy = statedModels(providers);
+  return served_entries.map((entry, index) => {
+    const source = entry_sources[index]!;
+    return { ...entry, source, plugin: pluginOf(source.provider), stated: statedBy(source)?.name ?? source.model };
+  });
 }
 
 /**
@@ -88,7 +107,7 @@ export class Catalog {
   #takenReading = 0;
   readonly #readings = new Set<Promise<void>>();
   #looking: NodeJS.Timeout | undefined;
-  #entries: readonly CatalogModel[] = [];
+  readonly #listing: Listing;
   #byName = new Map<string, Connector>();
   readonly #askedHeaders = new WeakMap<Connector, ReadonlySet<string>>();
   #named = 0;
@@ -98,6 +117,7 @@ export class Catalog {
     this.#options = options;
     this.#handle = handle;
     this.#settings = options.settings;
+    this.#listing = new Listing(options.listed, () => this.#listeners.forEach((listener) => listener()));
   }
 
   static async opened(options: CatalogOptions): Promise<Catalog> {
@@ -161,15 +181,46 @@ export class Catalog {
 
   /**
    * The models as they were last read, each with the smallest sizes of what the map sends it to, the settings' standing in for
-   * those no provider stated.
+   * those no provider stated, and those listed before that nobody offers any more.
    */
-  get entries(): readonly CatalogModel[] {
-    return this.#entries;
+  get entries(): readonly Entry[] {
+    return this.#listing.entries;
+  }
+
+  /** Has `entries` hold the model of this full id also while its provider alone offers it. */
+  name(id: string): void {
+    this.#listing.name(id);
+  }
+
+  /** Why nobody is asked for the model by this id, whatever C would do; undefined where C is to say. */
+  misnamed(id: string, { catalog, slots }: Snapshot): string | undefined {
+    return misnamedText(id, catalog, slots, this.#listing.isSlot(id));
+  }
+
+  /** The refusal of the model, which names the provider that offered it last once that does no more. */
+  refusalOf(model: string, message: string): string {
+    const gone = this.#listing.goneBy(model);
+    return gone === undefined ? message : goneText(message, gone.source.provider, model, this.#switchedOff(gone, model));
+  }
+
+  #switchedOff(gone: Entry | undefined, model: string): string | undefined {
+    if (gone?.plugin === undefined || !this.isUnwanted(gone.plugin)) return undefined;
+    return switchedOffText(gone.source.provider, model, this.#options.interfaceCommand);
   }
 
   /** The provider the plugin answered to be, as the model map and the listing name it; its own name until it answered. */
   nameOf(plugin: string): string {
     return this.#offers.get(plugin)?.name ?? plugin;
+  }
+
+  /** Whether the settings, as `follow` read them last, enable the plugin no more. */
+  isUnwanted(plugin: string): boolean {
+    return this.#withheld.has(plugin);
+  }
+
+  /** The id of the plugin that offers the connector, undefined while it leaves. */
+  pluginOf(connector: Connector): string | undefined {
+    return this.#options.pluginOf(connector);
   }
 
   /**
@@ -268,16 +319,11 @@ export class Catalog {
       const { provider: name, models } = read.providers[index]!;
       if (plugin !== undefined) this.#offers.set(plugin, { name, models: new Set((models ?? []).map(({ id }) => id)) });
     });
-    const listed = listedModels(read.entries, statedModels(read.providers));
+    const listed = listedModels(read);
     this.#warnOfAssumedWindows(read, listed);
-    this.#keep(read.served_entries);
+    const entries = entriesOf(read, (provider) => [...this.#offers].find(([, { name }]) => name === provider)?.[0]);
+    this.#listing.tell(entries, slotEntriesOf(read.slots, entries));
     return { names: read.providers.map(({ provider }) => provider), catalog: read.providers, slots: read.slots, listed };
-  }
-
-  #keep(entries: readonly CatalogModel[]): void {
-    if (isDeepStrictEqual(entries, this.#entries)) return;
-    this.#entries = entries;
-    for (const listener of this.#listeners) listener();
   }
 
   /** Logs once of each model that the window OpenCode is told is the setting's. */

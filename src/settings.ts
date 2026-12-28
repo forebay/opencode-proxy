@@ -1,3 +1,4 @@
+import { MODEL_MAP } from "./own-id.js";
 import type { Config, RoutingProfile, Session } from "./services.js";
 
 /** What the proxy names the provider it adds to OpenCode, and the base its model requests are addressed to. */
@@ -41,7 +42,6 @@ function profileOf(routing: unknown): RoutingProfile {
   };
 }
 
-const MODEL_MAP = "routing.modelMap";
 
 /** `routing` as the config held it at the start, with the stored map as it is now, no member for none. */
 function withMap(routing: unknown, json: string | null | undefined): Tree {

@@ -1,18 +1,29 @@
+import { join } from "node:path";
 import type { PluginContext } from "@weivel/typescript/context";
+import type { Paths } from "@weivel/typescript/standard";
+import { Answerers } from "./answerers.js";
 import { Catalog } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import type { Proxy } from "./fetch.js";
+import { listedIn } from "./listing.js";
 import { ANTHROPIC_ENUM_NAMES, LOG_ENUM_NAMES, CONNECTOR_ENUM_NAMES, ROUTING_ENUM_NAMES, type Anthropic, type Config, type Enums, type Log, type LogLine, type Connector, type Routing, type Session, type SessionPlan } from "./services.js";
+import { ServedRecord } from "./served-record.js";
 import { modelMapReader, readSettings } from "./settings.js";
 import { setupOf, type OpencodePlugin } from "./setup.js";
 
 const CONNECTOR_CAPABILITY = "forebay.connector";
+
+/** The file of the plugin's own in which C keeps who served a model. */
+const SERVED_FILE = "served.json";
+/** How long a stop waits for that file. */
+const STOP_MILLISECONDS = 3000;
 
 /** The service OpenCode's in-process entry asks for: the `setup` of an OpenCode plugin. */
 const OPENCODE_PLUGIN_SERVICE = "opencode-proxy:opencode-plugin";
 
 interface Running {
   readonly catalog: Catalog;
+  readonly servedRecord: ServedRecord;
   readonly unregister: () => void;
   readonly unwatch: () => void;
 }
@@ -60,13 +71,13 @@ function logWriter(log: Log, enums: Enums): (lines: readonly LogLine[]) => void 
 
 /**
  * The providers this session was to run as they stand now, or why that cannot be told, which C never takes for none.
- * Each is told by the provider `nameOf` answers for its plugin.
+ * Each is told by the name its provider goes by.
  * @implNote Each member is named, since a struct of the binding refuses one it does not declare.
  */
-async function planOf(session: Session, nameOf: (plugin: string) => string): Promise<SessionPlan> {
+async function planOf(session: Session, catalog: Catalog): Promise<SessionPlan> {
   try {
     const { plugins } = await session.providers_of({ argument: { service: CONNECTOR_CAPABILITY } });
-    return { providers: plugins.map(({ id, is_serving, is_awaited, is_next_session, is_switched_off, reason }) => ({ id: nameOf(id), is_serving, is_awaited, is_next_session, is_switched_off, reason })) };
+    return { providers: plugins.map(({ id, is_serving, is_awaited, is_next_session, is_switched_off, reason }) => ({ id: catalog.nameOf(id), is_serving, is_awaited, is_next_session, is_switched_off, is_unwanted: catalog.isUnwanted(id) ? 1 : 0, reason })) };
   } catch (error) {
     const { detail, fix } = error as { detail?: string | null; fix?: string | null };
     return { providers: [], unknown: detail ?? messageOf(error), ...(fix ? { unknown_fix: fix } : {}) };
@@ -94,6 +105,7 @@ async function started(context: PluginContext): Promise<Running> {
   const session = required<Session>(context, "spisor.session");
   const enums = enumsOf(context, { routing, anthropic, log });
   const settings = await readSettings(required<Config>(context, "weivel.config"));
+  const folder = await required<Paths>(context, "weivel.paths").plugin();
   const connectorType = context.capability<Connector>(CONNECTOR_CAPABILITY);
   const writeLog = logWriter(log, enums);
   const warn = (message: string): void => writeLog([{ level: enums.routing.forebay_log_level.FOREBAY_LOG_WARN, message }]);
@@ -101,12 +113,13 @@ async function started(context: PluginContext): Promise<Running> {
   const limits = await routing.limits({});
   const providers = (): Connector[] => context.capabilities.all(connectorType);
   const pluginOf = (connector: Connector): string | undefined => context.capabilities.providerOf(connector);
-  const catalog = await Catalog.opened({ providers, pluginOf, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, modelMap: modelMapReader(session, settings, warn), switchedOff, writeLog, now: steadyNow });
+  const servedRecord = await ServedRecord.opened(routing, join(folder, SERVED_FILE), warn);
+  const catalog = await Catalog.opened({ providers, pluginOf, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, modelMap: modelMapReader(session, settings, warn), switchedOff, listed: listedIn(folder), interfaceCommand: String(settings.interfaceCommand), writeLog, now: steadyNow });
   if (providers().length > 0) catalog.noticed();
   const unwatch = context.capabilities.watch(connectorType, () => catalog.noticed());
-  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedBy: new Map(), sessionPlan: () => planOf(session, (plugin) => catalog.nameOf(plugin)), writeLog, warn };
+  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedRecord, answerers: new Answerers(), sessionPlan: () => planOf(session, catalog), writeLog, warn };
   const unregister = context.services.register(context.service<OpencodePlugin>(OPENCODE_PLUGIN_SERVICE), setupOf(proxy));
-  return { catalog, unregister, unwatch };
+  return { catalog, servedRecord, unregister, unwatch };
 }
 
 function proxyPlugin(): { activate(context: PluginContext): Promise<void>; deactivate(): Promise<void> } {
@@ -122,6 +135,7 @@ function proxyPlugin(): { activate(context: PluginContext): Promise<void>; deact
       stopping.unregister();
       stopping.unwatch();
       await stopping.catalog.release();
+      await stopping.servedRecord.release(STOP_MILLISECONDS);
     },
   };
 }
