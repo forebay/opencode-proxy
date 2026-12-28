@@ -40,7 +40,7 @@ export interface Entry {
   readonly listens: string;
   /** Where the koffi the bundle resolves is recorded: its folder and the loaded module's own version. */
   readonly koffi: string;
-  /** Whether OpenCode loads its other plugins while the host starts, as beside a loader that does not have it wait. */
+  /** Whether the front door is set up once OpenCode loaded its other plugins, as beside a loader that does not have it wait. */
   readonly isBeside: boolean;
 }
 
@@ -87,10 +87,13 @@ async function served(context) {
   if (setup === undefined) throw new Error(${text(`${entry.plugin} registered no ${entry.service}`)});
   return setup(context);
 }
+async function othersLoaded(context) {
+  while ((await context.plugin.list()).data.length === 0) await new Promise((resolve) => setTimeout(resolve, 100));
+}
 export default {
   id: ${text(entry.hostId)},
   async setup(context) {
-    const serving = served(context);
+    const serving = ${entry.isBeside ? "othersLoaded(context).then(() => served(context))" : "served(context)"};
     return ${entry.isBeside ? "() => serving.then((unload) => unload())" : "serving"};
   },
 };
