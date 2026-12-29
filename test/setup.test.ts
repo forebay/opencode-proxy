@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -1612,6 +1613,27 @@ describe("an answer of the upstream", () => {
     const answer = await asked(opencode, method);
 
     expect([answer.status, answer.headers.get("x-upstream"), answer.body]).toEqual([status, "bodiless", null]);
+  }, RUN_BOUND);
+
+  it("may be waited for by forty requests at once while a file is read and another is answered", async () => {
+    const opencode = await bare();
+    const silent: ServerResponse[] = [];
+    upstream.answersWith((response, { url }) => {
+      if (url.endsWith("/quick")) response.end("quick");
+      else silent.push(response);
+    });
+    const waiting = Array.from({ length: 40 }, () => asked(opencode));
+    try {
+      await vi.waitFor(() => expect(silent).toHaveLength(40), { timeout: 10_000, interval: 100 });
+      const begun = Date.now();
+      await readFile(join(REPOSITORY, "plugin.json"));
+      expect(await (await opencode.send("/quick", { method: "GET" })).text()).toBe("quick");
+      expect(Date.now() - begun).toBeLessThan(2_000);
+    } finally {
+      upstream.answersWith((response) => void response.end());
+      for (const response of silent) response.end();
+      for (const answer of await Promise.all(waiting)) await answer.text();
+    }
   }, RUN_BOUND);
 
   it("is ended at the upstream once its reader goes away", async () => {
