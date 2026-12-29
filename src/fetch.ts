@@ -3,7 +3,7 @@ import type { Catalog } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import { BodyTooLarge, bodyOf, Outlet, pairsOf } from "./outlet.js";
 import { passThrough, type Undecoded } from "./pass-through.js";
-import type { Anthropic, Body, CatalogModel, Enums, LimitsAnswer, LogLine, Pair, RouteAnswer, Routing, SessionPlan } from "./services.js";
+import type { Anthropic, Body, CatalogModel, Enums, Http, LimitsAnswer, LogLine, Pair, RouteAnswer, Routing, SessionPlan } from "./services.js";
 import type { ServedRecord } from "./served-record.js";
 import type { ProxySettings } from "./settings.js";
 import { walk, type Walked, type Walker } from "./walk.js";
@@ -11,6 +11,7 @@ import { walk, type Walked, type Walker } from "./walk.js";
 export interface Proxy {
   readonly routing: Routing;
   readonly anthropic: Anthropic;
+  readonly http: Http;
   readonly enums: Enums;
   readonly settings: ProxySettings;
   readonly limits: LimitsAnswer;
@@ -85,7 +86,7 @@ async function routed(proxy: Proxy, request: Request, outlet: Outlet, readerOf: 
   const route = await proxy.anthropic.route_request({ argument: { method: request.method, path, has_body: body.length > 0 ? 1 : 0 } });
   const walked = await walkedOf(proxy, route, request, body, outlet);
   const { upstream, placeholderAuthorization } = proxy.settings;
-  const through = { routing: proxy.routing, enums: proxy.enums.routing, anthropic: proxy.anthropic, upstream, placeholderAuthorization, keyHeaders: route.key_headers ?? [], writeLog: proxy.writeLog };
+  const through = { routing: proxy.routing, enums: proxy.enums.routing, anthropic: proxy.anthropic, http: proxy.http, upstream, placeholderAuthorization, keyHeaders: route.key_headers ?? [], writeLog: proxy.writeLog };
   const undecoded: Undecoded = { method: request.method, url: path, headers: request.headers, body };
   const estimateTokens = async (): Promise<void> => written(outlet, await proxy.anthropic.estimate_tokens({ argument: { bytes: body } }));
   const walker = { routing: proxy.routing, anthropic: proxy.anthropic, enums: proxy.enums, settings: proxy.settings, catalog: proxy.catalog, servedRecord: proxy.servedRecord, answerers: proxy.answerers, readerOf, sessionPlan: proxy.sessionPlan, writeLog: proxy.writeLog, passThrough: () => passThrough(through, undecoded, outlet), estimateTokens };

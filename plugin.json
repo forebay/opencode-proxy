@@ -9,6 +9,7 @@
     "forebay.flow.0": 1,
     "anthropic": 1,
     "spisor.session": 1,
+    "spisor.http.2": 1,
     "weivel.config": 1,
     "weivel.log": 1,
     "weivel.paths": 1,
@@ -33,6 +34,7 @@
       {"id": "forebay.flow.0", "optional": false},
       {"id": "anthropic", "optional": false},
       {"id": "spisor.session", "optional": false},
+      {"id": "spisor.http.2", "optional": false},
       {"id": "weivel.config", "optional": false},
       {"id": "weivel.log", "optional": false},
       {"id": "weivel.paths", "optional": false}
