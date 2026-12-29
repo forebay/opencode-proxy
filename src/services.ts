@@ -347,7 +347,7 @@ export interface Session {
   setting(input: { argument: { key: string } }): Promise<{ json?: string | null; unread?: string | null }>;
 }
 
-/** What a request goes out with: `redirects_answered` 1 hands a redirect back as the answer. */
+/** What a request goes out with: `redirects_answered` 1 hands a redirect back as the answer, `empty_body_sent` 1 sends a body of 0 bytes too. */
 export interface HttpRequest {
   readonly url: string;
   readonly method: string;
@@ -357,6 +357,7 @@ export interface HttpRequest {
   readonly idle_milliseconds: number;
   readonly cancel: Handle;
   readonly redirects_answered: number;
+  readonly empty_body_sent: number;
 }
 
 /** runtime's http, one of the plugin's scope. */
