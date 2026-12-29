@@ -1916,6 +1916,26 @@ describe("what the proxy sends upstream", () => {
     expect(upstream.received.map(({ url }) => url)).toEqual(["/a%20b/%C3%A9/v1/messages"]);
   }, RUN_BOUND);
 
+  it("says how a host in its own letters is written, when a setting names one", async () => {
+    const { opencode } = await setUp(await started([proxyInstall({ upstream: "https://b\u00fccher.invalid" })]));
+
+    const answer = await messages(opencode, MESSAGES);
+
+    expect(answer.status).toBe(502);
+    expect(await answer.text()).toContain("if https://xn--bcher-kva.invalid:443 is the server a setting names, write its host there in that form");
+  }, RUN_BOUND);
+
+  it("never repeats a login an upstream holds, which it refuses", async () => {
+    const { opencode } = await setUp(await started([proxyInstall({ upstream: "http://someone:hidden@upstream.invalid" })]));
+
+    const answer = await messages(opencode, MESSAGES);
+    const text = await answer.text();
+
+    expect(answer.status).toBe(500);
+    expect(text).toContain("the setting upstream holds no absolute http or https URL without a login");
+    expect(text).not.toMatch(/someone|hidden/);
+  }, RUN_BOUND);
+
   it("is a DELETE without a body and a length", async () => {
     const { opencode } = await setUp(await started([proxyInstall()]));
 
