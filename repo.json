@@ -65,7 +65,7 @@
       "at": [
         "github:1434954468"
       ],
-      "commit": "097e080d942cf6fab47a431cbfefddd55a341927",
+      "commit": "332315044f4de02c7795ac248cea994cc711c367",
       "path": "siblings/forebay-library",
       "nested": [
         "library",
@@ -82,7 +82,7 @@
       "at": [
         "github:1434914426"
       ],
-      "commit": "78dec3998a8eee8d90fa2ea3ea3d7e665d3bfe2b",
+      "commit": "6c98944343f48ff74fdbdcfdf8454173a92e26ae",
       "path": "siblings/library",
       "nested": [
         "core",
