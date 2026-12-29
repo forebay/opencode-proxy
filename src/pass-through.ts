@@ -19,6 +19,8 @@ export interface Undecoded {
   readonly url: string;
   readonly headers: Headers;
   readonly body: Uint8Array;
+  /** Whether it came with a body, one of 0 bytes included. */
+  readonly hasBody: boolean;
 }
 
 /** The statuses a Response refuses a body for, even an empty one. */
@@ -75,7 +77,7 @@ export async function passThrough(through: PassThrough, request: Undecoded, outl
     placeholder_key_headers: through.keyHeaders,
   };
   const routed = await through.routing.pass_through({ argument });
-  const leaving = { target: routed.target, method: request.method, headers: askingPlain(routed.headers), secretHeaders: routed.secret_headers, body: routed.sends_body === 1 ? body : undefined };
+  const leaving = { target: routed.target, method: request.method, headers: askingPlain(routed.headers), secretHeaders: routed.secret_headers, body: routed.sends_body === 1 && request.hasBody ? body : undefined };
   let answer: UpstreamAnswer;
   try {
     answer = await upstreamAnswer(through.http, leaving, outlet.signal);

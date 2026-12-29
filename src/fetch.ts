@@ -87,7 +87,7 @@ async function routed(proxy: Proxy, request: Request, outlet: Outlet, readerOf: 
   const walked = await walkedOf(proxy, route, request, body, outlet);
   const { upstream, placeholderAuthorization } = proxy.settings;
   const through = { routing: proxy.routing, enums: proxy.enums.routing, anthropic: proxy.anthropic, http: proxy.http, upstream, placeholderAuthorization, keyHeaders: route.key_headers ?? [], writeLog: proxy.writeLog };
-  const undecoded: Undecoded = { method: request.method, url: path, headers: request.headers, body };
+  const undecoded: Undecoded = { method: request.method, url: path, headers: request.headers, body, hasBody: request.body !== null };
   const estimateTokens = async (): Promise<void> => written(outlet, await proxy.anthropic.estimate_tokens({ argument: { bytes: body } }));
   const walker = { routing: proxy.routing, anthropic: proxy.anthropic, enums: proxy.enums, settings: proxy.settings, catalog: proxy.catalog, servedRecord: proxy.servedRecord, answerers: proxy.answerers, readerOf, sessionPlan: proxy.sessionPlan, writeLog: proxy.writeLog, passThrough: () => passThrough(through, undecoded, outlet), estimateTokens };
   await walk(walker, walked, outlet);
