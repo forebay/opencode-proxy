@@ -3,7 +3,7 @@ import type { Catalog, Snapshot } from "./catalog.js";
 import { messageOf, UNKNOWN_ANSWER } from "./error-message.js";
 import { PICK_MODEL } from "./refusals.js";
 import { Relay, released } from "./relay.js";
-import type { Anthropic, CatalogModel, Enums, Handle, LogLine, Pair, Connector, ConnectorHandleAnswer, Report, Routing, SessionPlan, StepAnswer, StepArgument } from "./services.js";
+import type { Anthropic, Enums, Handle, LogLine, Pair, Connector, ConnectorHandleAnswer, Report, Routing, SessionPlan, StepAnswer, StepArgument } from "./services.js";
 import type { ServedRecord } from "./served-record.js";
 import type { ProxySettings } from "./settings.js";
 import type { Outlet } from "./outlet.js";
@@ -37,7 +37,7 @@ export interface Walked {
   /** A forebay_operation. */
   readonly operation: number;
   /** The proxy's own answer over the models listed now, for a request it answers itself. */
-  readonly answerHere?: (listed: readonly CatalogModel[]) => Promise<void>;
+  readonly answerHere?: (snapshot: Snapshot) => Promise<void>;
 }
 
 interface Exchange {
@@ -259,7 +259,7 @@ async function performed(exchange: Exchange, answer: StepAnswer): Promise<Report
       await exchange.walker.estimateTokens();
       return undefined;
     case step.FOREBAY_STEP_ANSWER_HERE:
-      await exchange.request.answerHere!(exchange.snapshot.listed);
+      await exchange.request.answerHere!(exchange.snapshot);
       return undefined;
     case step.FOREBAY_STEP_CALL_PROVIDER:
       return called(exchange, answer);
