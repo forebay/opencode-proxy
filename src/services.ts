@@ -347,6 +347,27 @@ export interface Session {
   setting(input: { argument: { key: string } }): Promise<{ json?: string | null; unread?: string | null }>;
 }
 
+/** What a request goes out with: `redirects_answered` 1 hands a redirect back as the answer. */
+export interface HttpRequest {
+  readonly url: string;
+  readonly method: string;
+  readonly body?: Uint8Array;
+  readonly header_lines: readonly string[];
+  readonly secret_header_lines: readonly string[];
+  readonly idle_milliseconds: number;
+  readonly cancel: Handle;
+  readonly redirects_answered: number;
+}
+
+/** runtime's http, one of the plugin's scope. */
+export interface Http {
+  open(input: { request: HttpRequest }): Promise<{ readonly status: number; readonly all_headers: readonly Pair[]; readonly body: Handle }>;
+  /** The next bytes, a symbol of the host's at the end of the body. */
+  read(input: { body: Handle }): Promise<{ readonly bytes: Uint8Array } | symbol>;
+  open_cancel(input: Record<string, never>): Promise<Handle>;
+  cancel(input: { cancel: Handle }): Promise<void>;
+}
+
 export interface Log {
   write(input: { level: number; message: string }): Promise<void>;
 }
