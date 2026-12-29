@@ -9,7 +9,7 @@ export function pairsOf(headers: Headers): Pair[] {
 
 export function headersOf(pairs: readonly Pair[]): Headers {
   const headers = new Headers();
-  for (const pair of pairs) headers.set(pair.name, pair.value);
+  for (const pair of pairs) headers.append(pair.name, pair.value);
   return headers;
 }
 
