@@ -25,6 +25,14 @@ function linesOf(headers: readonly Pair[]): string[] {
   return headers.map(({ name, value }) => `${name}: ${toNative(value)}`);
 }
 
+/** The address as a request carries it, a blank in its path as `%20`; what is no address stays, for C to say so. */
+function asSent(target: string): string {
+  if (!URL.canParse(target)) return target;
+  const url = new URL(target);
+  url.hash = "";
+  return url.href;
+}
+
 function fromNative(value: string): string {
   return Buffer.from(value, "utf8").toString("latin1");
 }
@@ -98,7 +106,7 @@ export class UpstreamAnswer {
 export async function upstreamAnswer(http: Http, { target, method, headers, secretHeaders, body }: Leaving, signal: AbortSignal): Promise<UpstreamAnswer> {
   const ending = new Ending(http, await http.open_cancel({}), signal);
   const request = {
-    url: target,
+    url: asSent(target),
     method,
     ...(body === undefined ? {} : { body }),
     header_lines: linesOf(headers),
@@ -106,6 +114,7 @@ export async function upstreamAnswer(http: Http, { target, method, headers, secr
     idle_milliseconds: SILENCE_MILLISECONDS,
     cancel: ending.cancel,
     redirects_answered: 1,
+    empty_body_sent: body === undefined ? 0 : 1,
   };
   try {
     return new UpstreamAnswer(http, await http.open({ request }), ending);

@@ -1655,12 +1655,15 @@ describe("an answer of the upstream", () => {
       socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
     });
     await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
-    vi.stubEnv("HTTPS_PROXY", `http://127.0.0.1:${(proxy.address() as { port: number }).port}`);
+    const address = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
+    vi.stubEnv("HTTPS_PROXY", address);
     vi.stubEnv("NO_PROXY", "");
     try {
       const opencode = await bare({ upstream: "https://upstream.invalid" });
 
-      expect((await asked(opencode)).status).toBe(502);
+      const answer = await asked(opencode);
+      expect(answer.status).toBe(502);
+      expect(await answer.text()).toContain(`the proxy ${address}, named in the variable HTTPS_PROXY, refused`);
       expect(tunnels).toEqual(["upstream.invalid:443"]);
     } finally {
       vi.unstubAllEnvs();
@@ -1896,14 +1899,29 @@ describe("what the proxy sends upstream", () => {
     const login = { authorization: "Bearer the-users-own", cookie: "a=b; c=d", "x-api-key": "the-users-key" };
     const init = (): RequestInit => (isStreamed ? { body: new Blob([body]).stream(), duplex: "half" } as RequestInit : { body });
 
-    for (const method of ["POST", "DELETE"]) expect((await opencode.send("/messages", { method, headers: login, ...init() })).status).toBe(200);
+    for (const method of ["POST", "PATCH", "DELETE"]) expect((await opencode.send("/messages", { method, headers: login, ...init() })).status).toBe(200);
 
-    expect(upstream.received.map(({ body: arrived }) => arrived === body)).toEqual([true, true]);
-    for (const { headers, method } of upstream.received) {
-      const isUntold = method === "DELETE" && body === "";
+    expect(upstream.received.map(({ body: arrived }) => arrived === body)).toEqual([true, true, true]);
+    for (const { headers } of upstream.received) {
       expect(headers).toMatchObject({ ...login, host: new URL(upstream.url).host });
-      expect([headers["content-length"], headers["transfer-encoding"]]).toEqual([isUntold ? undefined : String(body.length), undefined]);
+      expect([headers["content-length"], headers["transfer-encoding"]]).toEqual([String(body.length), undefined]);
     }
+  }, RUN_BOUND);
+
+  it("goes to an address whose path holds a blank as `%20`", async () => {
+    const { opencode } = await setUp(await started([proxyInstall({ upstream: `${upstream.url}/a b/\u00e9` })]));
+
+    expect((await messages(opencode, MESSAGES)).headers.get("x-upstream")).toBe("fake");
+
+    expect(upstream.received.map(({ url }) => url)).toEqual(["/a%20b/%C3%A9/v1/messages"]);
+  }, RUN_BOUND);
+
+  it("is a DELETE without a body and a length", async () => {
+    const { opencode } = await setUp(await started([proxyInstall()]));
+
+    expect((await opencode.send("/messages", { method: "DELETE" })).status).toBe(200);
+
+    expect(upstream.received.map(({ body, headers }) => [body, headers["content-length"], headers["transfer-encoding"]])).toEqual([["", undefined, undefined]]);
   }, RUN_BOUND);
 
   it("is a GET and a HEAD without a body and a length", async () => {
