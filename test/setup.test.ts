@@ -258,6 +258,7 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     });
     expect(models).toHaveLength(1);
     expect(models[0]).toMatchObject({ id: MODEL, modelID: MODEL, providerID: "forebay", name: MODEL, enabled: true, status: "active" });
+    expect(models[0]).not.toHaveProperty("provider");
   }, RUN_BOUND);
 
   it.each([
@@ -285,8 +286,8 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     const listed = await (await opencode.send("/models", { method: "GET" })).json();
 
     expect(listed.data).toEqual([
-      { type: "model", id: MODEL, display_name: MODEL, created_at: expect.any(String) },
-      expect.objectContaining({ id: "small", max_input_tokens: 32_768, max_tokens: 4_096 }),
+      { type: "model", id: MODEL, display_name: MODEL, created_at: expect.any(String), provider: "alpha" },
+      expect.objectContaining({ id: "small", max_input_tokens: 32_768, max_tokens: 4_096, provider: "beta" }),
     ]);
   }, RUN_BOUND);
 

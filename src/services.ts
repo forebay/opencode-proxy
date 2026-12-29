@@ -286,8 +286,9 @@ export interface Anthropic {
   stream_encode(input: { argument: StreamEncodeArgument }): Promise<Body>;
   stream_encode_finish(input: { argument: StreamEncodeArgument }): Promise<Body>;
   error_envelope(input: { argument: { reply_kind: number; message: string } }): Promise<Body>;
-  model_listing(input: { argument: { models: readonly CatalogModel[] } }): Promise<Body>;
-  model_lookup(input: { argument: { models: readonly CatalogModel[]; id: string } }): Promise<Body>;
+  /** `providers` names who provides each of `models`, in that order. */
+  model_listing(input: { argument: { models: readonly CatalogModel[]; providers: readonly string[] } }): Promise<Body>;
+  model_lookup(input: { argument: { models: readonly CatalogModel[]; providers: readonly string[]; id: string } }): Promise<Body>;
   rate_limit_reply(input: { argument: RateLimitArgument }): Promise<Reply>;
   estimate_tokens(input: { argument: { bytes: Uint8Array } }): Promise<Body>;
   /** The body as the service that speaks this wire itself takes it, `bytes` only when `is_cut` is 1. */
