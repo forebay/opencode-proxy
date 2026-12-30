@@ -41,8 +41,8 @@ provider serves it, what to do when one fails and how each reply is written. The
 order of the calls. It opens no socket, stores no credential and writes no OpenCode file.
 
 It reaches C only through its host: it consumes the `forebay.flow.0` and `anthropic` services and the `forebay.connector`
-capability by id through its context, and reads its settings and writes its log through `weivel.config` and
-`weivel.log`. It never loads a library itself.
+capability by id through its context, sends what goes upstream through `spisor.http.2`, and reads its settings and writes its
+log through `weivel.config` and `weivel.log`. It never loads a library itself.
 
 ## How OpenCode reaches it
 
@@ -126,8 +126,13 @@ runs no hook, so it goes to the provider's base URL, which no server answers, an
   C names when it fails after bytes went out; the stream is freed through the provider's `release_stream` when it
   offers one, OpenCode cancelling the request included.
 - `src/outlet.ts`: the Response a request answers, whole or streamed, and the caller going away.
-- `src/pass-through.ts`: the bytes `anthropic.own_service_body` answers, `routing.pass_through` and `reply_headers`, the answer reported rewritten since `fetch`
-  decodes a compressed body itself, and `routing.failure` for an unreachable upstream.
+- `src/upstream-answer.ts`: one request over runtime's `spisor.http.2` and its answer, read chunk after chunk and released. The file
+  is that of claude-code-proxy.
+- `src/pass-through.ts`: the bytes `anthropic.own_service_body` answers, `routing.pass_through` and `reply_headers`, and `routing.failure` for
+  an unreachable upstream. The request takes the proxy the environment names (`HTTPS_PROXY`, `ALL_PROXY`, not for a host in
+  `NO_PROXY`), else the system's, and its answer goes back as it was sent, a redirect too, which nobody follows. It asks for
+  `accept-encoding: identity`, since whoever reads a Response made in this process gets its bytes undecoded. A stop of the
+  plugin waits up to three seconds for the requests still being answered.
 - `src/catalog.ts`: the providers' models, kept by forebay-library's catalog object; it performs the asks and sets the
   timers C names and parks each request that waits on the round C names. A listing waits for an open round; any other
   request reads the catalog as it stands and waits only when a step answers refresh models. It tells `setup` when the
