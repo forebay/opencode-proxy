@@ -10,7 +10,7 @@ function describedAs(names: EnumNames, without?: string): DescribedEnums {
 
 /** A context reaching services that are bare objects, whose enums are `routing` for routing and every name for the rest. */
 function contextWith(routing: DescribedEnums): PluginContext {
-  const services: Record<string, object> = { "forebay.flow.0": {}, anthropic: {}, "spisor.session": {}, "weivel.log": {}, "weivel.config": {} };
+  const services: Record<string, object> = { "forebay.flow.0": {}, anthropic: {}, "spisor.http.2": {}, "spisor.session": {}, "weivel.log": {}, "weivel.config": {} };
   const enums = new Map<object, DescribedEnums>([
     [services["forebay.flow.0"]!, routing],
     [services.anthropic!, describedAs(ANTHROPIC_ENUM_NAMES)],

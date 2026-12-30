@@ -6,7 +6,8 @@ import { Catalog } from "./catalog.js";
 import { messageOf } from "./error-message.js";
 import type { Proxy } from "./fetch.js";
 import { listedIn } from "./listing.js";
-import { ANTHROPIC_ENUM_NAMES, LOG_ENUM_NAMES, CONNECTOR_ENUM_NAMES, ROUTING_ENUM_NAMES, type Anthropic, type Config, type Enums, type Log, type LogLine, type Connector, type Routing, type Session, type SessionPlan } from "./services.js";
+import { ANTHROPIC_ENUM_NAMES, LOG_ENUM_NAMES, CONNECTOR_ENUM_NAMES, ROUTING_ENUM_NAMES, type Anthropic, type Config, type Enums, type Log, type LogLine, type Connector, type Http, type Routing, type Session, type SessionPlan } from "./services.js";
+import { settledWithin } from "./one-at-a-time.js";
 import { ServedRecord } from "./served-record.js";
 import { modelMapReader, readSettings } from "./settings.js";
 import { setupOf, type OpencodePlugin } from "./setup.js";
@@ -15,7 +16,7 @@ const CONNECTOR_CAPABILITY = "forebay.connector";
 
 /** The file of the plugin's own in which C keeps who served a model. */
 const SERVED_FILE = "served.json";
-/** How long a stop waits for that file. */
+/** How long a stop waits for that file, and before it for the requests still being answered. */
 const STOP_MILLISECONDS = 3000;
 
 /** The service OpenCode's in-process entry asks for: the `setup` of an OpenCode plugin. */
@@ -24,6 +25,7 @@ const OPENCODE_PLUGIN_SERVICE = "opencode-proxy:opencode-plugin";
 interface Running {
   readonly catalog: Catalog;
   readonly servedRecord: ServedRecord;
+  readonly settled: () => Promise<void> | undefined;
   readonly unregister: () => void;
   readonly unwatch: () => void;
 }
@@ -103,6 +105,7 @@ async function started(context: PluginContext): Promise<Running> {
   const anthropic = required<Anthropic>(context, "anthropic");
   const log = required<Log>(context, "weivel.log");
   const session = required<Session>(context, "spisor.session");
+  const http = required<Http>(context, "spisor.http.2");
   const enums = enumsOf(context, { routing, anthropic, log });
   const settings = await readSettings(required<Config>(context, "weivel.config"));
   const folder = await required<Paths>(context, "weivel.paths").plugin();
@@ -117,9 +120,10 @@ async function started(context: PluginContext): Promise<Running> {
   const catalog = await Catalog.opened({ providers, pluginOf, routing, enums: enums.routing, profile: settings.profile, settings: settings.record, modelMap: modelMapReader(session, settings, warn), switchedOff, listed: listedIn(folder), interfaceCommand: String(settings.interfaceCommand), writeLog, now: steadyNow });
   if (providers().length > 0) catalog.noticed();
   const unwatch = context.capabilities.watch(connectorType, () => catalog.noticed());
-  const proxy: Proxy = { routing, anthropic, enums, settings, limits, catalog, servedRecord, answerers: new Answerers(), sessionPlan: () => planOf(session, catalog), writeLog, warn };
-  const unregister = context.services.register(context.service<OpencodePlugin>(OPENCODE_PLUGIN_SERVICE), setupOf(proxy));
-  return { catalog, servedRecord, unregister, unwatch };
+  const proxy: Proxy = { routing, anthropic, http, enums, settings, limits, catalog, servedRecord, answerers: new Answerers(), sessionPlan: () => planOf(session, catalog), writeLog, warn };
+  const setup = setupOf(proxy);
+  const unregister = context.services.register(context.service<OpencodePlugin>(OPENCODE_PLUGIN_SERVICE), setup);
+  return { catalog, servedRecord, settled: setup.settled, unregister, unwatch };
 }
 
 function proxyPlugin(): { activate(context: PluginContext): Promise<void>; deactivate(): Promise<void> } {
@@ -135,6 +139,7 @@ function proxyPlugin(): { activate(context: PluginContext): Promise<void>; deact
       stopping.unregister();
       stopping.unwatch();
       await stopping.catalog.release();
+      await settledWithin(Promise.resolve(stopping.settled()), STOP_MILLISECONDS);
       await stopping.servedRecord.release(STOP_MILLISECONDS);
     },
   };

@@ -12,6 +12,8 @@ export interface Snapshot {
   readonly slots: readonly Slot[];
   /** The models as a listing tells them. */
   readonly listed: readonly CatalogModel[];
+  /** Whose model each listed one is, in that order. */
+  readonly sources: readonly ModelSource[];
 }
 
 export interface CatalogOptions {
@@ -323,7 +325,7 @@ export class Catalog {
     this.#warnOfAssumedWindows(read, listed);
     const entries = entriesOf(read, (provider) => [...this.#offers].find(([, { name }]) => name === provider)?.[0]);
     this.#listing.tell(entries, slotEntriesOf(read.slots, entries));
-    return { names: read.providers.map(({ provider }) => provider), catalog: read.providers, slots: read.slots, listed };
+    return { names: read.providers.map(({ provider }) => provider), catalog: read.providers, slots: read.slots, listed, sources: read.entry_sources };
   }
 
   /** Logs once of each model that the window OpenCode is told is the setting's. */

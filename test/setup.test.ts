@@ -1,6 +1,9 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { startHost, type RunningHost } from "@weivel/typescript/program";
 import { scratchHome, type ScratchHome } from "@weivel/typescript/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -258,6 +261,7 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     });
     expect(models).toHaveLength(1);
     expect(models[0]).toMatchObject({ id: MODEL, modelID: MODEL, providerID: "forebay", name: MODEL, enabled: true, status: "active" });
+    expect(models[0]).not.toHaveProperty("provider");
   }, RUN_BOUND);
 
   it.each([
@@ -285,8 +289,8 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     const listed = await (await opencode.send("/models", { method: "GET" })).json();
 
     expect(listed.data).toEqual([
-      { type: "model", id: MODEL, display_name: MODEL, created_at: expect.any(String) },
-      expect.objectContaining({ id: "small", max_input_tokens: 32_768, max_tokens: 4_096 }),
+      { type: "model", id: MODEL, display_name: MODEL, created_at: expect.any(String), provider: "alpha" },
+      expect.objectContaining({ id: "small", max_input_tokens: 32_768, max_tokens: 4_096, provider: "beta" }),
     ]);
   }, RUN_BOUND);
 
@@ -709,7 +713,7 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
     expect(await answer.json()).toMatchObject({ type: "error", error: { type: "not_found_error" } });
   }, RUN_BOUND);
 
-  it("answers a compressed upstream reply plain, with neither its content-encoding nor its content-length", async () => {
+  it("asks the upstream for a plain reply, which one that compresses otherwise answers", async () => {
     const compressing = await fakeUpstream(true);
     try {
       const run = await started([proxyInstall({ upstream: compressing.url })]);
@@ -720,8 +724,8 @@ describe("opencode-proxy's setup under the host program, over runtime in a tempo
       expect(answer.status).toBe(200);
       expect(answer.headers.get("x-upstream")).toBe("fake");
       expect(answer.headers.get("content-encoding")).toBeNull();
-      expect(answer.headers.get("content-length")).toBeNull();
       expect(await answer.text()).toBe(JSON.stringify({ upstream: "/v1/messages" }));
+      expect(compressing.received[0]?.headers["accept-encoding"]).toBe("identity");
     } finally {
       await compressing.close();
     }
@@ -1555,6 +1559,142 @@ describe("a model the user gave to their own login, which only another applicati
   }, RUN_BOUND);
 });
 
+describe("an answer of the upstream", () => {
+  /** The proxy alone, which sends every request upstream. */
+  async function bare(settings: Record<string, unknown> = {}): Promise<FakeOpencode> {
+    return (await setUp(await started([proxyInstall(settings)]))).opencode;
+  }
+
+  function asked(opencode: FakeOpencode, method = "GET"): Promise<Response> {
+    return opencode.send("/organizations/usage", { method });
+  }
+
+  it("is handed on with every repeat of a name, each byte of a value and its body as it was sent", async () => {
+    const opencode = await bare();
+    const body = gzipSync("compressed all the same");
+    upstream.answersWith((response) => {
+      response.writeHead(200, { "set-cookie": ["a=1", "b=2"], "x-name": Buffer.from("zo\u00eb", "utf8").toString("latin1"), "content-encoding": "gzip", "content-length": String(body.length) });
+      response.end(body);
+    });
+
+    const answer = await asked(opencode);
+
+    expect(answer.headers.getSetCookie()).toEqual(["a=1", "b=2"]);
+    expect(Buffer.from(answer.headers.get("x-name")!, "latin1").toString("utf8")).toBe("zo\u00eb");
+    expect([answer.headers.get("content-encoding"), answer.headers.get("content-length")]).toEqual(["gzip", String(body.length)]);
+    expect(Buffer.from(await answer.arrayBuffer())).toEqual(body);
+  }, RUN_BOUND);
+
+  it("is handed on when it is a redirect, which nobody follows", async () => {
+    const opencode = await bare();
+    upstream.answersWith((response) => {
+      response.writeHead(307, { location: "/elsewhere" });
+      response.end();
+    });
+
+    const answer = await asked(opencode);
+
+    expect([answer.status, answer.headers.get("location")]).toEqual([307, "/elsewhere"]);
+    expect(upstream.received).toHaveLength(1);
+  }, RUN_BOUND);
+
+  it.each([
+    ["GET", 204],
+    ["GET", 304],
+    ["DELETE", 204],
+    ["HEAD", 200],
+  ])("is handed on without a body to a %s answered with %i", async (method, status) => {
+    const opencode = await bare();
+    upstream.answersWith((response) => {
+      response.writeHead(status, { "x-upstream": "bodiless" });
+      response.end();
+    });
+
+    const answer = await asked(opencode, method);
+
+    expect([answer.status, answer.headers.get("x-upstream"), answer.body]).toEqual([status, "bodiless", null]);
+  }, RUN_BOUND);
+
+  it("may be waited for by forty requests at once while a file is read and another is answered", async () => {
+    const opencode = await bare();
+    const silent: ServerResponse[] = [];
+    upstream.answersWith((response, { url }) => {
+      if (url.endsWith("/quick")) response.end("quick");
+      else silent.push(response);
+    });
+    const waiting = Array.from({ length: 40 }, () => asked(opencode));
+    try {
+      await vi.waitFor(() => expect(silent).toHaveLength(40), { timeout: 10_000, interval: 100 });
+      const begun = Date.now();
+      await readFile(join(REPOSITORY, "plugin.json"));
+      expect(await (await opencode.send("/quick", { method: "GET" })).text()).toBe("quick");
+      expect(Date.now() - begun).toBeLessThan(2_000);
+    } finally {
+      upstream.answersWith((response) => void response.end());
+      for (const response of silent) response.end();
+      for (const answer of await Promise.all(waiting)) await answer.text();
+    }
+  }, RUN_BOUND);
+
+  it("is ended at the upstream once its reader goes away", async () => {
+    const opencode = await bare();
+    const ended = new Promise<void>((resolve) => {
+      upstream.answersWith((response) => {
+        response.once("close", () => resolve());
+        response.writeHead(200).write("begun");
+      });
+    });
+
+    await (await asked(opencode)).body!.cancel();
+
+    await ended;
+  }, RUN_BOUND);
+
+  it("is broken off for its reader when it breaks off", async () => {
+    const opencode = await bare();
+    upstream.answersWith((response) => {
+      response.writeHead(200, { "content-length": "100" });
+      response.write("begun", () => response.destroy());
+    });
+
+    await expect(asked(opencode).then((answer) => answer.text())).rejects.toThrow();
+  }, RUN_BOUND);
+
+  it("names no login in the answer when it cannot be reached", async () => {
+    const opencode = await bare();
+    upstream.answersWith((response) => response.destroy());
+
+    const answer = await opencode.send("/organizations/usage", { method: "GET", headers: { "x-api-key": "the-users-own" } });
+
+    expect(answer.status).toBe(502);
+    expect(await answer.text()).not.toContain("the-users-own");
+    expect(upstream.received[0]?.headers["x-api-key"]).toBe("the-users-own");
+  }, RUN_BOUND);
+
+  it("is asked for through the proxy the environment names", async () => {
+    const tunnels: string[] = [];
+    const proxy = createServer().on("connect", (request, socket) => {
+      tunnels.push(request.url!);
+      socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const address = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
+    vi.stubEnv("HTTPS_PROXY", address);
+    vi.stubEnv("NO_PROXY", "");
+    try {
+      const opencode = await bare({ upstream: "https://upstream.invalid" });
+
+      const answer = await asked(opencode);
+      expect(answer.status).toBe(502);
+      expect(await answer.text()).toContain(`the proxy ${address}, named in the variable HTTPS_PROXY, refused`);
+      expect(tunnels).toEqual(["upstream.invalid:443"]);
+    } finally {
+      vi.unstubAllEnvs();
+      await new Promise((resolve) => proxy.close(resolve));
+    }
+  }, RUN_BOUND);
+});
+
 describe("what the proxy sends upstream", () => {
   it.each([
     ["nothing", {}],
@@ -1782,14 +1922,49 @@ describe("what the proxy sends upstream", () => {
     const login = { authorization: "Bearer the-users-own", cookie: "a=b; c=d", "x-api-key": "the-users-key" };
     const init = (): RequestInit => (isStreamed ? { body: new Blob([body]).stream(), duplex: "half" } as RequestInit : { body });
 
-    for (const method of ["POST", "DELETE"]) expect((await opencode.send("/messages", { method, headers: login, ...init() })).status).toBe(200);
+    for (const method of ["POST", "PATCH", "DELETE"]) expect((await opencode.send("/messages", { method, headers: login, ...init() })).status).toBe(200);
 
-    expect(upstream.received.map(({ body: arrived }) => arrived === body)).toEqual([true, true]);
-    for (const { headers, method } of upstream.received) {
-      const isUntold = method === "DELETE" && body === "";
+    expect(upstream.received.map(({ body: arrived }) => arrived === body)).toEqual([true, true, true]);
+    for (const { headers } of upstream.received) {
       expect(headers).toMatchObject({ ...login, host: new URL(upstream.url).host });
-      expect([headers["content-length"], headers["transfer-encoding"]]).toEqual([isUntold ? undefined : String(body.length), undefined]);
+      expect([headers["content-length"], headers["transfer-encoding"]]).toEqual([String(body.length), undefined]);
     }
+  }, RUN_BOUND);
+
+  it("goes to an address whose path holds a blank as `%20`", async () => {
+    const { opencode } = await setUp(await started([proxyInstall({ upstream: `${upstream.url}/a b/\u00e9` })]));
+
+    expect((await messages(opencode, MESSAGES)).headers.get("x-upstream")).toBe("fake");
+
+    expect(upstream.received.map(({ url }) => url)).toEqual(["/a%20b/%C3%A9/v1/messages"]);
+  }, RUN_BOUND);
+
+  it("says how a host in its own letters is written, when a setting names one", async () => {
+    const { opencode } = await setUp(await started([proxyInstall({ upstream: "https://b\u00fccher.invalid" })]));
+
+    const answer = await messages(opencode, MESSAGES);
+
+    expect(answer.status).toBe(502);
+    expect(await answer.text()).toContain("if https://xn--bcher-kva.invalid:443 is the server a setting names, write its host there in that form");
+  }, RUN_BOUND);
+
+  it("never repeats a login an upstream holds, which it refuses", async () => {
+    const { opencode } = await setUp(await started([proxyInstall({ upstream: "http://someone:hidden@upstream.invalid" })]));
+
+    const answer = await messages(opencode, MESSAGES);
+    const text = await answer.text();
+
+    expect(answer.status).toBe(500);
+    expect(text).toContain("the setting upstream holds no absolute http or https URL without a login");
+    expect(text).not.toMatch(/someone|hidden/);
+  }, RUN_BOUND);
+
+  it("is a DELETE without a body and a length", async () => {
+    const { opencode } = await setUp(await started([proxyInstall()]));
+
+    expect((await opencode.send("/messages", { method: "DELETE" })).status).toBe(200);
+
+    expect(upstream.received.map(({ body, headers }) => [body, headers["content-length"], headers["transfer-encoding"]])).toEqual([["", undefined, undefined]]);
   }, RUN_BOUND);
 
   it("is a GET and a HEAD without a body and a length", async () => {

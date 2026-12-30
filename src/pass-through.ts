@@ -1,10 +1,12 @@
-import { headersOf, pairsOf, type Outlet } from "./outlet.js";
-import type { Anthropic, LogLine, Routed, Routing, RoutingEnums } from "./services.js";
+import { pairsOf, type Outlet } from "./outlet.js";
+import type { Anthropic, Http, LogLine, Pair, Routing, RoutingEnums } from "./services.js";
+import { upstreamAnswer, type UpstreamAnswer } from "./upstream-answer.js";
 
 export interface PassThrough {
   readonly routing: Routing;
   readonly enums: RoutingEnums;
   readonly anthropic: Anthropic;
+  readonly http: Http;
   readonly upstream: unknown;
   readonly placeholderAuthorization: unknown;
   readonly keyHeaders: readonly string[];
@@ -17,18 +19,16 @@ export interface Undecoded {
   readonly url: string;
   readonly headers: Headers;
   readonly body: Uint8Array;
+  /** Whether it came with a body, one of 0 bytes included. */
+  readonly hasBody: boolean;
 }
 
-type Sent = { readonly answer: Response } | { readonly error: Error };
+/** The statuses a Response refuses a body for, even an empty one. */
+const BODILESS_STATUSES: readonly number[] = [204, 205, 304];
 
-async function sent(routed: Routed, method: string, body: Uint8Array, signal: AbortSignal): Promise<Sent> {
-  const headers = headersOf([...routed.headers, ...routed.secret_headers]);
-  try {
-    const answer = await fetch(routed.target, { method, headers, body: routed.sends_body === 1 ? body : undefined, signal, redirect: "manual" });
-    return { answer };
-  } catch (error) {
-    return { error: error instanceof Error ? error : new Error(String(error)) };
-  }
+/** Asks for the body plain, since whoever reads a Response made here has no socket that would decode it. */
+function askingPlain(headers: readonly Pair[]): Pair[] {
+  return [...headers.filter(({ name }) => name.toLowerCase() !== "accept-encoding"), { name: "accept-encoding", value: "identity" }];
 }
 
 async function unreachable(through: PassThrough, outlet: Outlet, error: Error): Promise<void> {
@@ -38,27 +38,32 @@ async function unreachable(through: PassThrough, outlet: Outlet, error: Error): 
   outlet.whole(failure.status, body.headers, body.bytes);
 }
 
-async function relayed(body: ReadableStream<Uint8Array>, outlet: Outlet): Promise<void> {
-  const reader = body.getReader();
+async function relayed(answer: UpstreamAnswer, outlet: Outlet): Promise<void> {
+  for (let bytes = await answer.next(); bytes !== undefined; bytes = await answer.next()) {
+    await outlet.write(bytes);
+    if (outlet.signal.aborted) return;
+  }
+  outlet.end();
+}
+
+/** Answers with the upstream's reply as it comes, whole or as far as it got, and releases it. */
+async function handedOn(through: PassThrough, answer: UpstreamAnswer, method: string, outlet: Outlet): Promise<void> {
   try {
-    while (!outlet.signal.aborted) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      await outlet.write(value);
+    const replied = await through.routing.reply_headers({ argument: { headers: answer.headers, rewritten: 0 } });
+    if (method === "HEAD" || BODILESS_STATUSES.includes(answer.status)) {
+      outlet.whole(answer.status, replied.headers, null);
+      return;
     }
-    outlet.end();
-  } catch {
-    outlet.destroy();
+    outlet.head(answer.status, replied.headers);
+    await relayed(answer, outlet).catch(() => outlet.destroy());
   } finally {
-    if (outlet.signal.aborted) await reader.cancel().catch(() => undefined);
+    await answer.release();
   }
 }
 
 /**
  * Sends the request upstream, to the target and with the headers C answers, and its answer back as it came. What of the conversation is
  * no word of that service's models, as a line the user was told, is left out.
- * @implNote The answer is reported rewritten: `fetch` decodes a compressed body itself and keeps the upstream's
- * content-encoding and content-length, which no longer describe the bytes relayed.
  */
 export async function passThrough(through: PassThrough, request: Undecoded, outlet: Outlet): Promise<void> {
   const own = await through.anthropic.own_service_body({ argument: { bytes: request.body } });
@@ -72,18 +77,13 @@ export async function passThrough(through: PassThrough, request: Undecoded, outl
     placeholder_key_headers: through.keyHeaders,
   };
   const routed = await through.routing.pass_through({ argument });
-  const answered = await sent(routed, request.method, body, outlet.signal);
-  if (outlet.signal.aborted) return;
-  if ("error" in answered) {
-    await unreachable(through, outlet, answered.error);
+  const leaving = { target: routed.target, method: request.method, headers: askingPlain(routed.headers), secretHeaders: routed.secret_headers, body: routed.sends_body === 1 && request.hasBody ? body : undefined };
+  let answer: UpstreamAnswer;
+  try {
+    answer = await upstreamAnswer(through.http, leaving, outlet.signal);
+  } catch (error) {
+    if (!outlet.signal.aborted) await unreachable(through, outlet, error as Error);
     return;
   }
-  const { answer } = answered;
-  const replied = await through.routing.reply_headers({ argument: { headers: pairsOf(answer.headers), rewritten: 1 } });
-  if (answer.body === null) {
-    outlet.whole(answer.status, replied.headers, null);
-    return;
-  }
-  outlet.head(answer.status, replied.headers);
-  await relayed(answer.body, outlet);
+  await handedOn(through, answer, request.method, outlet);
 }

@@ -286,8 +286,9 @@ export interface Anthropic {
   stream_encode(input: { argument: StreamEncodeArgument }): Promise<Body>;
   stream_encode_finish(input: { argument: StreamEncodeArgument }): Promise<Body>;
   error_envelope(input: { argument: { reply_kind: number; message: string } }): Promise<Body>;
-  model_listing(input: { argument: { models: readonly CatalogModel[] } }): Promise<Body>;
-  model_lookup(input: { argument: { models: readonly CatalogModel[]; id: string } }): Promise<Body>;
+  /** `providers` names who provides each of `models`, in that order. */
+  model_listing(input: { argument: { models: readonly CatalogModel[]; providers: readonly string[] } }): Promise<Body>;
+  model_lookup(input: { argument: { models: readonly CatalogModel[]; providers: readonly string[]; id: string } }): Promise<Body>;
   rate_limit_reply(input: { argument: RateLimitArgument }): Promise<Reply>;
   estimate_tokens(input: { argument: { bytes: Uint8Array } }): Promise<Body>;
   /** The body as the service that speaks this wire itself takes it, `bytes` only when `is_cut` is 1. */
@@ -345,6 +346,28 @@ export interface Session {
   switched_off(input: Record<string, never>): Promise<{ ids: readonly string[]; unread?: string | null }>;
   /** One of this plugin's settings as it stands, as JSON, neither member for one without a value; `unread` says why it cannot be told. */
   setting(input: { argument: { key: string } }): Promise<{ json?: string | null; unread?: string | null }>;
+}
+
+/** What a request goes out with: `redirects_answered` 1 hands a redirect back as the answer, `empty_body_sent` 1 sends a body of 0 bytes too. */
+export interface HttpRequest {
+  readonly url: string;
+  readonly method: string;
+  readonly body?: Uint8Array;
+  readonly header_lines: readonly string[];
+  readonly secret_header_lines: readonly string[];
+  readonly idle_milliseconds: number;
+  readonly cancel: Handle;
+  readonly redirects_answered: number;
+  readonly empty_body_sent: number;
+}
+
+/** runtime's http, one of the plugin's scope. */
+export interface Http {
+  open(input: { request: HttpRequest }): Promise<{ readonly status: number; readonly all_headers: readonly Pair[]; readonly body: Handle }>;
+  /** The next bytes, a symbol of the host's at the end of the body. */
+  read(input: { body: Handle }): Promise<{ readonly bytes: Uint8Array } | symbol>;
+  open_cancel(input: Record<string, never>): Promise<Handle>;
+  cancel(input: { cancel: Handle }): Promise<void>;
 }
 
 export interface Log {
