@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "name": "opencode-proxy",
   "homes": [
     {
@@ -23,7 +23,10 @@
     {
       "id": "git:db22cf016187d41a7d0d0849c3f029b4f5151700",
       "at": [
-        "github:1497760831"
+        {
+          "url": "https://github.com/intisy/standards.git",
+          "number": "github:1497760831"
+        }
       ],
       "standards": [
         {
@@ -49,7 +52,10 @@
     {
       "id": "git:9b4c05d5e822c4d21bbbbad98c6733fdfd1d9036",
       "at": [
-        "github:1427561829"
+        {
+          "url": "https://github.com/weivel/typescript.git",
+          "number": "github:1427561829"
+        }
       ],
       "commit": "1ca2c3154b8ba59803ca78b98a093a54f36e7118",
       "path": "siblings/typescript",
@@ -63,7 +69,10 @@
     {
       "id": "git:f13b30ab5b1c2d06813e323bc9b23ce011134d2e",
       "at": [
-        "github:1434954468"
+        {
+          "url": "https://github.com/forebay/forebay-library.git",
+          "number": "github:1434954468"
+        }
       ],
       "commit": "efa9ab2002bce7f78edf7841e0c5d1aedcec35e3",
       "path": "siblings/forebay-library",
@@ -80,7 +89,10 @@
     {
       "id": "git:47990e995ce01f1ae67bc22efb0559e9542ee1f0",
       "at": [
-        "github:1434914426"
+        {
+          "url": "https://github.com/spisor/library.git",
+          "number": "github:1434914426"
+        }
       ],
       "commit": "4efb1931224335e521769518fe0471af9828ea19",
       "path": "siblings/library",
