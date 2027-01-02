@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "from": "4003cf80011d4c00b4ece9b713266414fb54cbdbd9256a420a256db58c592ebe",
+  "jobs": {
+    "numbers": {
+      "run": [
+        ["cmake","-DREPOSITORY=.","-P",{"source":".github/actions/released-numbers/check.cmake"}]
+      ],
+      "minutes": 10,
+      "tools": {
+        "cmake": "4.4.4"
+      }
+    },
+    "readme": {
+      "run": [
+        ["node",{"source":".github/actions/generate-readme/generate-readme.ts"},"--offline","--repository","forebay/opencode-proxy","--output","README.md"]
+      ],
+      "writes": [
+        "README.md"
+      ],
+      "minutes": 10,
+      "tools": {
+        "node": "24.23.0"
+      }
+    }
+  }
+}
