@@ -1,0 +1,30 @@
+{
+  "jobs": {
+    "promote": {
+      "on": {
+        "push": [
+          "development"
+        ]
+      },
+      "needs": [
+        "test",
+        "numbers"
+      ],
+      "does": "promote"
+    },
+    "readme": {
+      "on": {
+        "push": [
+          "development"
+        ]
+      },
+      "needs": [
+        "promote"
+      ],
+      "use": "readme",
+      "with": {
+        "repository": "forebay/opencode-proxy"
+      }
+    }
+  }
+}
